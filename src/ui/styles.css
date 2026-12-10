@@ -1,0 +1,83 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Tema claro (alternativa): neutro, com acento teal para contraste em branco. */
+    --background: 210 30% 98%;
+    --foreground: 224 35% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 224 35% 12%;
+    --primary: 172 66% 30%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 25% 94%;
+    --secondary-foreground: 224 30% 18%;
+    --muted: 210 25% 95%;
+    --muted-foreground: 215 14% 44%;
+    --destructive: 350 65% 46%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 20% 88%;
+    --input: 214 20% 86%;
+    --ring: 172 66% 30%;
+    --radius: 0.75rem;
+  }
+
+  /* Dark premium (padrão): grafite profundo, acento teal, bordas sutis. */
+  .dark {
+    --background: 225 30% 6%;
+    --foreground: 213 25% 94%;
+    --card: 224 26% 9%;
+    --card-foreground: 213 25% 94%;
+    --primary: 171 68% 44%;
+    --primary-foreground: 225 35% 7%;
+    --secondary: 223 20% 15%;
+    --secondary-foreground: 213 20% 88%;
+    --muted: 223 20% 13%;
+    --muted-foreground: 216 14% 60%;
+    --destructive: 352 66% 56%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 222 16% 17%;
+    --input: 222 16% 19%;
+    --ring: 171 68% 44%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Display", "Segoe UI", Roboto, sans-serif;
+  }
+
+  h1, h2, h3 {
+    @apply tracking-tight;
+  }
+
+  ::selection {
+    @apply bg-primary/30;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-ring/50 ring-offset-2 ring-offset-background;
+  }
+}
+
+@layer components {
+  .scroll-thin::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .scroll-thin::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-muted-foreground/25;
+  }
+  .scroll-thin::-webkit-scrollbar-track {
+    @apply bg-transparent;
+  }
+
+  /* Painel de vidro usado em sidebar e cabeçalho fixo. */
+  .glass {
+    @apply bg-card/60 backdrop-blur-xl;
+  }
+}

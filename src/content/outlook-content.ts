@@ -1,0 +1,550 @@
+import { OutlookDomObserver } from '@/content/dom-observer';
+import { browserDomReader, OutlookAdapter } from '@/content/outlook-adapter';
+import { RuntimeRequestSchema, RuntimeResponseSchema } from '@/shared/schemas';
+import type { DetectedCandidatesPayload, FolderState, RuntimeRequest } from '@/shared/types';
+import { createCorrelationId } from '@/shared/utils/id';
+import { fnv1a, sanitizeDisplayName } from '@/shared/utils/text';
+
+interface StatusData {
+  monitoringEnabled: boolean;
+  debounceMs: number;
+  autoOpenEnabled: boolean;
+  autoOpenDelayMs: number;
+  autoOpenMaxMessages: number;
+  folderKey?: string;
+}
+
+/** Marcador do empacotamento: identifica a versão do script injetado no console. */
+const CONTENT_BUILD = 'iife-4';
+
+const INSTANCE_KEY = '__oee_instance__';
+
+interface ActiveInstance {
+  build: string;
+  stop: () => void;
+}
+
+function hostGlobals(): Record<string, unknown> {
+  return globalThis as unknown as Record<string, unknown>;
+}
+
+/** True quando a MESMA build já está ativa nesta aba (ex.: re-injeção via scripting). */
+function sameBuildActive(): boolean {
+  const instance = hostGlobals()[INSTANCE_KEY] as ActiveInstance | undefined;
+  return instance?.build === CONTENT_BUILD;
+}
+
+/** Assume o lugar de instâncias antigas (carga anterior da extensão). */
+function takeoverOldInstance(): void {
+  const instance = hostGlobals()[INSTANCE_KEY] as ActiveInstance | undefined;
+  if (instance && instance.build !== CONTENT_BUILD) {
+    try {
+      instance.stop();
+    } catch {
+      // Instância antiga já pode estar morta; segue o jogo.
+    }
+  }
+}
+
+function registerInstance(observer: OutlookDomObserver): void {
+  hostGlobals()[INSTANCE_KEY] = { build: CONTENT_BUILD, stop: () => observer.stop() } satisfies ActiveInstance;
+}
+
+const statusSchema = RuntimeResponseSchema;
+const adapter = new OutlookAdapter(browserDomReader);
+const observer = new OutlookDomObserver();
+let scanning = false;
+let sweeping = false;
+let contextWarned = false;
+/** Pedido de interrupção da varredura em andamento (botão "Parar varredura"). */
+let sweepCancelRequested = false;
+
+if (!adapter.isSupportedPage(window.location.href)) {
+  console.info('[OEE] host não suportado:', window.location.host);
+} else if (sameBuildActive()) {
+  console.info('[OEE] content script já ativo nesta aba (build atual).');
+} else {
+  takeoverOldInstance();
+  void bootstrap();
+
+  // Pedidos do service worker: revarredura simples e varredura completa (auto-open).
+  chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
+    const parsed = RuntimeRequestSchema.safeParse(message);
+    if (!parsed.success) return false;
+    if (parsed.data.type === 'RESCAN_REQUEST') {
+      void scanOnce()
+        .then(() => sendResponse({ ok: true }))
+        .catch((error: unknown) =>
+          sendResponse({ ok: false, error: error instanceof Error ? error.message.slice(0, 300) : 'Erro ao varrer' }),
+        );
+      return true;
+    }
+    if (parsed.data.type === 'SWEEP_REQUEST') {
+      // Reconhece imediatamente: a varredura roda em background (pode levar minutos).
+      sendResponse({ ok: true, data: { queued: true } });
+      void sweepFolder(true).catch((error: unknown) =>
+        console.warn('[OEE] varredura completa falhou:', error instanceof Error ? error.message.slice(0, 200) : error),
+      );
+      return false;
+    }
+    if (parsed.data.type === 'SWEEP_CANCEL') {
+      // Interrompe a varredura em andamento entre uma mensagem e a próxima.
+      sweepCancelRequested = true;
+      sendResponse({ ok: true, data: { cancelRequested: true } });
+      return false;
+    }
+    return false;
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void scanOnce();
+  });
+}
+
+function contextValid(): boolean {
+  try {
+    return Boolean(chrome?.runtime?.id);
+  } catch {
+    return false;
+  }
+}
+
+function warnContext(): void {
+  if (contextWarned) return;
+  contextWarned = true;
+  // Sem conteúdo de e-mail nos logs: apenas metadados de operação.
+  console.warn(
+    '[OEE] contexto da extensão invalidado (a extensão foi recarregada). ' +
+      'A nova versão será reinjetada automaticamente; se não for, recarregue a aba do Outlook (F5).',
+  );
+  observer.stop();
+}
+
+async function send(request: RuntimeRequest): Promise<unknown> {
+  if (!contextValid()) {
+    warnContext();
+    throw new Error('contexto da extensão invalidado');
+  }
+  const raw = await chrome.runtime.sendMessage(request);
+  const parsed = statusSchema.safeParse(raw);
+  return parsed.success ? parsed.data.data : null;
+}
+
+async function getStatus(): Promise<StatusData> {
+  const data = await send({ type: 'GET_STATUS' });
+  if (typeof data === 'object' && data !== null) {
+    const candidate = data as Partial<StatusData>;
+    return {
+      monitoringEnabled: candidate.monitoringEnabled !== false,
+      debounceMs: typeof candidate.debounceMs === 'number' ? candidate.debounceMs : 350,
+      autoOpenEnabled: candidate.autoOpenEnabled === true,
+      autoOpenDelayMs:
+        typeof candidate.autoOpenDelayMs === 'number' && candidate.autoOpenDelayMs >= 300
+          ? candidate.autoOpenDelayMs
+          : 1_500,
+      autoOpenMaxMessages:
+        typeof candidate.autoOpenMaxMessages === 'number' && candidate.autoOpenMaxMessages >= 1
+          ? candidate.autoOpenMaxMessages
+          : 25,
+    };
+  }
+  return { monitoringEnabled: false, debounceMs: 350, autoOpenEnabled: false, autoOpenDelayMs: 1_500, autoOpenMaxMessages: 25 };
+}
+
+/** Evita varreduras concorrentes entre observer, alarme e mudança de visibilidade. */
+async function scanOnce(includeRows = true): Promise<void> {
+  if (scanning) return;
+  scanning = true;
+  try {
+    await scan(includeRows);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('invalidado')) {
+      warnContext();
+      return;
+    }
+    console.warn('[OEE] falha na varredura:', error instanceof Error ? error.message.slice(0, 200) : error);
+  } finally {
+    scanning = false;
+  }
+}
+
+async function scan(includeRows: boolean): Promise<void> {
+  const status = await getStatus();
+  if (!status.monitoringEnabled) {
+    console.info('[OEE] varredura ignorada: monitoramento pausado.');
+    return;
+  }
+
+  const url = window.location.href;
+  const folder = adapter.getFolderInfo(document, url);
+  const correlationId = createCorrelationId();
+
+  await send({
+    type: 'FOLDER_OBSERVED',
+    payload: { folderKey: folder.folderKey, displayName: folder.displayName, pageUrl: url, correlationId },
+  });
+
+  // Mesmo sem candidatos, avisa o background: permite auditar seletores desatualizados.
+  const candidates = adapter.detectCandidates(document, url, new Date().toISOString(), { includeRows });
+  const diagnostics = adapter.diagnose(document, url);
+  console.info(
+    `[OEE] varredura${includeRows ? '' : ' (leitura assistida)'} · pasta: ${folder.displayName} · linhas: ${diagnostics.rows} · candidatos: ${candidates.length} · corpo: ${diagnostics.body ? 'sim' : 'não'} · assunto: ${diagnostics.subject ? 'sim' : 'não'} · remetente: ${diagnostics.sender ? 'sim' : 'não'} · data: ${diagnostics.sentAt ? 'sim' : 'não'}`,
+  );
+
+  const payload: DetectedCandidatesPayload = {
+    candidates,
+    diagnostics,
+    folderKey: folder.folderKey,
+    folderName: folder.displayName,
+    pageUrl: url,
+    correlationId,
+  };
+  await send({ type: 'DETECTED_CANDIDATES', payload });
+
+  // Observador de chegada: novas linhas/conversas na pasta aberta disparam a
+  // leitura daquela mensagem (auto-open), que extrai e mescla o corpo.
+  if (includeRows && status.autoOpenEnabled && !sweeping) {
+    // Baseline persistido: carrega na 1ª varredura de cada pasta (sobrevive ao
+    // desligamento) e salva após cada delta.
+    if (baselineLoadedForFolder !== folder.folderKey) {
+      await loadBaseline(folder.folderKey);
+      baselineLoadedForFolder = folder.folderKey;
+    }
+    await detectArrivals({ ...status, folderKey: folder.folderKey });
+  }
+}
+
+/**
+ * Baseline das conversas visíveis (convid → hash do texto da linha, sem
+ * conteúdo), PERSISTIDO por pasta no background (cursorHint). Assim a
+ * diferença sobrevive ao desligamento: o que não estava no baseline de ontem
+ * = chegada, mesmo após religar o computador.
+ */
+const knownConversations = new Map<string, string>();
+let arrivalBaselineReady = false;
+let baselineLoadedForFolder: string | null = null;
+let lastSavedBaselineJson = '';
+
+async function loadBaseline(folderKey: string): Promise<void> {
+  knownConversations.clear();
+  arrivalBaselineReady = false;
+  lastSavedBaselineJson = '';
+  try {
+    const data = await send({ type: 'GET_FOLDER_BASELINE', payload: { folderKey } });
+    const persisted = (data as { baseline?: Record<string, string> } | null)?.baseline ?? {};
+    for (const [key, signature] of Object.entries(persisted)) knownConversations.set(key, signature);
+    // Com baseline persistido, chegadas do período desligado são detectadas já no 1º scan.
+    arrivalBaselineReady = Object.keys(persisted).length > 0;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('invalidado')) warnContext();
+  }
+}
+
+async function saveBaseline(folderKey: string): Promise<void> {
+  const baseline: Record<string, string> = {};
+  for (const [key, signature] of knownConversations) baseline[key] = signature;
+  const json = JSON.stringify(baseline);
+  if (json === lastSavedBaselineJson) return;
+  lastSavedBaselineJson = json;
+  try {
+    await send({ type: 'SAVE_FOLDER_BASELINE', payload: { folderKey, baseline } });
+  } catch {
+    // Falha de persistência não deve interromper a detecção.
+  }
+}
+
+async function detectArrivals(status: StatusData): Promise<void> {
+  const rows = adapter.listRows(document).filter((row): row is HTMLElement => row instanceof HTMLElement);
+  const arrivals: HTMLElement[] = [];
+  const currentIds = new Set<string>();
+
+  for (const row of rows) {
+    const conversationId = row.getAttribute('data-convid') ?? row.getAttribute('data-item-id');
+    if (!conversationId) continue;
+    currentIds.add(conversationId);
+    const signature = fnv1a(sanitizeDisplayName(row.textContent ?? ''));
+    const known = knownConversations.get(conversationId);
+    if (known === undefined) {
+      // Chegada: conversa não existia no baseline (persistido) desta pasta.
+      if (arrivalBaselineReady) arrivals.push(row);
+    } else if (known !== signature) {
+      arrivals.push(row);
+    }
+    knownConversations.set(conversationId, signature);
+  }
+
+  // Poda: remove do baseline conversas que saíram da lista visível.
+  for (const key of [...knownConversations.keys()]) {
+    if (!currentIds.has(key)) knownConversations.delete(key);
+  }
+  await saveBaseline(status.folderKey ?? '');
+
+  if (arrivals.length === 0) return;
+  console.info(`[OEE] chegada detectada · ${arrivals.length} nova(s) linha(s) na pasta. Extraindo…`);
+  for (const row of arrivals.slice(0, status.autoOpenMaxMessages)) {
+    if (!contextValid()) {
+      warnContext();
+      return;
+    }
+    openRow(row);
+    await new Promise((resolve) => setTimeout(resolve, status.autoOpenDelayMs));
+    // Detalhe apenas: o corpo chega e é mesclado no registro existente.
+    await scan(false);
+  }
+}
+
+/** Abre uma linha do novo Outlook: sequência de mouse + teclado como fallback. */
+function openRow(row: HTMLElement): void {
+  row.focus();
+  const options: MouseEventInit = { bubbles: true, cancelable: true, view: window };
+  row.dispatchEvent(new MouseEvent('mousedown', options));
+  row.dispatchEvent(new MouseEvent('mouseup', options));
+  row.click();
+  row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+}
+
+/** A varredura completa só roda em pastas cobertas por regras ativas;
+ * o escopo temporal (acervo completo vs não lidas) vem das regras. */
+interface SweepCoverage {
+  allowed: boolean;
+  folderKey: string;
+  historyMode: 'accessibleHistory' | 'futureOnly';
+}
+
+async function sweepAllowedForCurrentFolder(): Promise<SweepCoverage> {
+  const folder = adapter.getFolderInfo(document, window.location.href);
+  try {
+    const data = await send({ type: 'SWEEP_CHECK', payload: { folderKey: folder.folderKey } });
+    const allowed = (data as { allowed?: boolean } | null)?.allowed === true;
+    const historyMode = (data as { historyMode?: 'accessibleHistory' | 'futureOnly' } | null)?.historyMode ?? 'futureOnly';
+    return { allowed, folderKey: folder.folderKey, historyMode };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('invalidado')) warnContext();
+    return { allowed: false, folderKey: folder.folderKey, historyMode: 'futureOnly' };
+  }
+}
+
+/**
+ * Leitura assistida: percorre as linhas da pasta aberta, abre cada mensagem
+ * (clique) e extrai o conteúdo renderizado. O Outlook marca as mensagens como
+ * LIDAS — comportamento do Outlook, não da extensão. Não há alteração de
+ * envio/resposta/movimentação/exclusão.
+ *
+ * Escopo (das regras que cobrem a pasta):
+ * - `accessibleHistory` → acervo COMPLETO: a lista é rolada progressivamente
+ *   até carregar todo o histórico da pasta;
+ * - `futureOnly` → apenas as mensagens NÃO LIDAS da lista.
+ *
+ * "Silenciosa": ao final, a mensagem que o usuário estava lendo é REABERTA,
+ * devolvendo o painel de leitura ao estado anterior à varredura.
+ */
+async function sweepFolder(manual: boolean): Promise<{ opened: number; skipped: number }> {
+  if (sweeping) return { opened: 0, skipped: 0 };
+  sweeping = true;
+  sweepCancelRequested = false;
+  const summary = { opened: 0, skipped: 0 };
+  try {
+    let status: StatusData;
+    try {
+      status = await getStatus();
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('invalidado')) warnContext();
+      return summary;
+    }
+    if (!status.monitoringEnabled) {
+      console.info('[OEE] varredura completa ignorada: monitoramento pausado.');
+      return summary;
+    }
+    if (!manual && !status.autoOpenEnabled) {
+      console.info('[OEE] varredura completa ignorada: leitura assistida desabilitada.');
+      return summary;
+    }
+
+    // Varredura completa apenas em pastas cobertas por regras ativas.
+    const coverage = await sweepAllowedForCurrentFolder();
+    if (!coverage.allowed) {
+      console.info(
+        `[OEE] varredura completa ignorada: nenhuma regra ativa cobre a pasta "${coverage.folderKey}".`,
+      );
+      return summary;
+    }
+
+    // Mensagem que o usuário está lendo agora: reaberta ao final da varredura.
+    const restoreId = selectedRowId();
+
+    const folder = adapter.getFolderInfo(document, window.location.href);
+    console.info(
+      `[OEE] varredura completa iniciada · pasta: ${folder.displayName} · escopo: ${coverage.historyMode === 'accessibleHistory' ? 'histórico acessível (acervo completo)' : 'somente futuras (não lidas)'}.`,
+    );
+
+    if (coverage.historyMode === 'accessibleHistory') {
+      await sweepAllHistory(status, summary);
+    } else {
+      const rows = adapter
+        .listRows(document)
+        .filter((row): row is HTMLElement => row instanceof HTMLElement && adapter.isRowUnread(row));
+      console.info(`[OEE] varredura de não lidas · pasta: ${folder.displayName} · ${rows.length} linha(s).`);
+      await openRows(rows, status, summary);
+    }
+
+    // Devolve o painel de leitura à mensagem que o usuário estava lendo.
+    if (restoreId) await restoreSelectedRow(restoreId, status);
+    console.info(
+      `[OEE] varredura completa concluída · pasta: ${folder.displayName} · abertas: ${summary.opened} · já processadas nesta sessão: ${summary.skipped}.`,
+    );
+    await scanOnce(true);
+    return summary;
+  } finally {
+    sweeping = false;
+    if (contextValid()) {
+      try {
+        await send({
+          type: 'SWEEP_REPORT',
+          payload: {
+            folderKey: adapter.getFolderInfo(document, window.location.href).folderKey,
+            opened: summary.opened,
+            skipped: summary.skipped,
+          },
+        });
+      } catch {
+        // Contexto invalidado durante a varredura: nada a reportar.
+      }
+    }
+  }
+}
+
+/** Identidade estável da linha (conversa) para retomada/deduplicação. */
+function rowId(row: HTMLElement): string {
+  return (
+    row.getAttribute('data-convid') ??
+    row.getAttribute('data-item-id') ??
+    fnv1a(sanitizeDisplayName(row.textContent ?? ''))
+  );
+}
+
+function selectedRowId(): string | null {
+  const selected = document.querySelector('[role="option"][aria-selected="true"], [data-convid][aria-selected="true"]');
+  if (!(selected instanceof HTMLElement)) return null;
+  return selected.getAttribute('data-convid') ?? selected.getAttribute('data-item-id');
+}
+
+async function restoreSelectedRow(id: string, status: StatusData): Promise<void> {
+  const escaped = id.replace(/"/g, '\\"');
+  const row = document.querySelector(
+    `[data-convid="${escaped}"], [data-item-id="${escaped}"]`,
+  ) as HTMLElement | null;
+  if (!row) return;
+  openRow(row);
+  await new Promise((resolve) => setTimeout(resolve, status.autoOpenDelayMs));
+  await scanOnce(false);
+  console.info('[OEE] varredura silenciosa: leitura restaurada para a mensagem que estava aberta.');
+}
+
+/** Abre cada linha (uma a uma) e extrai o corpo pelo painel de leitura.
+ * O botão "Parar varredura" interrompe o loop entre uma mensagem e a próxima. */
+async function openRows(rows: HTMLElement[], status: StatusData, summary: { opened: number; skipped: number }): Promise<void> {
+  let index = 0;
+  for (const row of rows) {
+    if (sweepCancelRequested) {
+      console.info('[OEE] varredura interrompida pelo usuário.');
+      return;
+    }
+    index += 1;
+    if (!contextValid()) {
+      warnContext();
+      return;
+    }
+    if (row.dataset.oeeDone === CONTENT_BUILD) {
+      summary.skipped += 1;
+      continue;
+    }
+    openRow(row);
+    row.dataset.oeeDone = CONTENT_BUILD;
+    summary.opened += 1;
+    await new Promise((resolve) => setTimeout(resolve, status.autoOpenDelayMs));
+    // Somente o painel de leitura: linhas carregariam o corpo da mensagem anterior.
+    await scanOnce(false);
+    const after = adapter.diagnose(document, window.location.href);
+    console.info(
+      `[OEE] leitura assistida · ${index}/${rows.length} · corpo: ${after.body ? 'sim' : 'não'} · assunto: ${after.subject ? 'sim' : 'não'} · remetente: ${after.sender ? 'sim' : 'não'} · data: ${after.sentAt ? 'sim' : 'não'}`,
+    );
+  }
+}
+
+/** Contêiner rolável da lista de mensagens (para carregar histórico antigo). */
+function listScrollContainer(): HTMLElement | null {
+  const first = adapter.listRows(document)[0];
+  let node: Element | null = first?.parentElement ?? null;
+  while (node && node !== document.body) {
+    if (node instanceof HTMLElement) {
+      const style = window.getComputedStyle(node);
+      if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 4) {
+        return node;
+      }
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
+/**
+ * Acervo completo: abre as linhas visíveis e, ao terminar cada lote,
+ * rola a lista para o fim para o Outlook carregar mensagens mais antigas;
+ * repete até que NENHUMA linha nova apareça em rodadas seguidas.
+ */
+async function sweepAllHistory(status: StatusData, summary: { opened: number; skipped: number }): Promise<void> {
+  const seen = new Set<string>();
+  let idleRounds = 0;
+  while (contextValid() && idleRounds < 4) {
+    if (sweepCancelRequested) {
+      console.info('[OEE] varredura interrompida pelo usuário.');
+      return;
+    }
+    const rows = adapter
+      .listRows(document)
+      .filter((row): row is HTMLElement => row instanceof HTMLElement)
+      .filter((row) => !seen.has(rowId(row)));
+    for (const row of rows) seen.add(rowId(row));
+    if (rows.length > 0) {
+      idleRounds = 0;
+      await openRows(rows, status, summary);
+    }
+    if (!contextValid()) return;
+    // Carrega mais histórico: rola a lista até o fim.
+    const container = listScrollContainer();
+    const before = adapter.listRows(document).length;
+    if (container) container.scrollTop = container.scrollHeight;
+    else window.scrollTo(window.scrollX, document.body.scrollHeight);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const after = adapter.listRows(document).length;
+    if (after <= before) idleRounds += 1;
+  }
+}
+
+async function bootstrap(): Promise<void> {
+  console.info(`[OEE] content script (${CONTENT_BUILD}) ativo em`, window.location.host);
+  try {
+    const status = await getStatus();
+    registerInstance(observer);
+    observer.start(
+      {
+        getFolderKey: () => adapter.getFolderInfo(document, window.location.href).folderKey,
+        onMutation: () => scanOnce(true),
+        onRouteChange: async () => {
+          await scanOnce(true);
+          const fresh = await getStatus();
+          if (fresh.autoOpenEnabled) await sweepFolder(false);
+        },
+      },
+      status.debounceMs,
+    );
+    await scanOnce(true);
+    if (status.autoOpenEnabled) await sweepFolder(false);
+  } catch (error) {
+    console.warn('[OEE] inicialização falhou:', error instanceof Error ? error.message.slice(0, 200) : error);
+  }
+}
+
+// A aba pode estar minimizada/sem foco: a varredura continua na pasta aberta.
+// Não há navegação automática entre pastas nem monitoramento de pastas não carregadas.
+export type { FolderState };

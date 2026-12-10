@@ -1,0 +1,7 @@
+{
+  "extensionName": { "message": "Outlook Email Extractor" },
+  "extensionShortName": { "message": "Extrator Outlook" },
+  "extensionDescription": {
+    "message": "Monitora e extrai, localmente, informações de e-mails visíveis no Outlook Web."
+  }
+}
