@@ -43,14 +43,16 @@ export default function App() {
     if (typeof chrome === 'undefined' || !chrome.runtime) return;
     try {
       const response = (await chrome.runtime.sendMessage({ type: 'SWEEP_FOLDER' })) as
-        | { data?: { started?: boolean; delivered?: number } }
+        | { data?: { started?: boolean; mode?: 'graph' | 'dom'; delivered?: number } }
         | undefined;
+      if (response?.data?.started && response.data.mode === 'graph') {
+        setSweepInfo(t('sweepGraphStarted'));
+        return;
+      }
       setSweepInfo(
-        response?.data?.started
-          ? t('sweepGraphStarted')
-          : (response?.data?.delivered ?? 0) === 0
-            ? t('sweepZeroHint')
-            : `${t('sweepQueuedPrefix')} ${response?.data?.delivered ?? 0} aba(s).`,
+        (response?.data?.delivered ?? 0) === 0
+          ? t('sweepZeroHint')
+          : `${t('sweepQueuedPrefix')} ${response?.data?.delivered ?? 0} aba(s).`,
       );
     } catch {
       setSweepInfo(t('errorGeneric'));

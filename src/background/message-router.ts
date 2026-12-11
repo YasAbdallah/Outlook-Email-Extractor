@@ -49,30 +49,39 @@ export async function handleRequest(raw: RuntimeRequest): Promise<RuntimeRespons
       resetSweepExtracted();
       // Preferência: varredura em massa via Microsoft Graph (silenciosa, acervo
       // completo ou não lidas conforme o Escopo temporal das regras). O
-      // processamento é longo (pode extrair centenas de e-mails): responde já
-      // e roda em segundo plano; sem Graph, cai para a varredura pelo DOM.
-      void services.graphSweep.execute().then(async (graph) => {
-        if (graph.skipped) {
-          await sweepOpenTabs();
-          return;
-        }
-        await services.refreshBadge();
-      }).catch(async (error: unknown) => {
-        // Falha do Graph (sessão expirada, API): cai para o DOM e audita o motivo.
-        try {
-          await sweepOpenTabs();
-        } catch {
-          // Sem abas disponíveis: nada a fazer.
-        }
-        await services.audit.record({
-          entityType: 'email',
-          entityId: 'graph',
-          eventType: 'graph-sweep-failed',
-          details: { reason: describeError(error).slice(0, 300) },
-          correlationId: new Date().toISOString(),
+      // processamento é longo: responde já e roda em segundo plano; sem Graph
+      // conectado (ou em falha), cai para a varredura pelo DOM.
+      const [settings, graphStatus] = await Promise.all([
+        services.repos.settings.get(),
+        import('@/graph/auth').then((module) => module.graphStatus(services.repos)),
+      ]);
+      const useGraph = settings.graphEnabled && settings.graphClientId.trim() !== '' && graphStatus.connected;
+      if (useGraph) {
+        void services.graphSweep.execute().then(async (graph) => {
+          if (graph.skipped) {
+            await sweepOpenTabs();
+            return;
+          }
+          await services.refreshBadge();
+        }).catch(async (error: unknown) => {
+          // Falha do Graph (sessão expirada, API): cai para o DOM e audita o motivo.
+          try {
+            await sweepOpenTabs();
+          } catch {
+            // Sem abas disponíveis: nada a fazer.
+          }
+          await services.audit.record({
+            entityType: 'email',
+            entityId: 'graph',
+            eventType: 'graph-sweep-failed',
+            details: { reason: describeError(error).slice(0, 300) },
+            correlationId: new Date().toISOString(),
+          });
         });
-      });
-      return { ok: true, data: { started: true } };
+        return { ok: true, data: { started: true, mode: 'graph' } };
+      }
+      const delivered = await sweepOpenTabs();
+      return { ok: true, data: { delivered, mode: 'dom' } };
     }
 
     case 'SWEEP_CANCEL': {

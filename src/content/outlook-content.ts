@@ -34,11 +34,13 @@ function sameBuildActive(): boolean {
   const instance = hostGlobals()[INSTANCE_KEY] as ActiveInstance | undefined;
   return instance?.build === CONTENT_BUILD;
 }
-
 /** Assume o lugar de instâncias antigas (carga anterior da extensão). */
 function takeoverOldInstance(): void {
   const instance = hostGlobals()[INSTANCE_KEY] as ActiveInstance | undefined;
-  if (instance && instance.build !== CONTENT_BUILD) {
+  if (instance) {
+    if (sameBuildActive()) {
+      console.info('[OEE] build atual já presente: assumindo o comando da instância existente.');
+    }
     try {
       instance.stop();
     } catch {
@@ -49,6 +51,17 @@ function takeoverOldInstance(): void {
 
 function registerInstance(observer: OutlookDomObserver): void {
   hostGlobals()[INSTANCE_KEY] = { build: CONTENT_BUILD, stop: () => observer.stop() } satisfies ActiveInstance;
+}
+
+/** Lock COMPARTILHADO entre contextos de script (sobrevive a re-injeções na mesma aba). */
+const SWEEPING_KEY = '__oee_sweeping__';
+
+function sharedSweeping(): boolean {
+  return hostGlobals()[SWEEPING_KEY] === true;
+}
+
+function setSharedSweeping(value: boolean): void {
+  hostGlobals()[SWEEPING_KEY] = value;
 }
 
 const statusSchema = RuntimeResponseSchema;
@@ -62,9 +75,12 @@ let sweepCancelRequested = false;
 
 if (!adapter.isSupportedPage(window.location.href)) {
   console.info('[OEE] host não suportado:', window.location.host);
-} else if (sameBuildActive()) {
-  console.info('[OEE] content script já ativo nesta aba (build atual).');
 } else {
+  // SEMPRE assume o comando e registra o listener: o marcador __oee_instance__
+  // sobrevive à recarga da extensão, e pular o registro deixaria as mensagens
+  // (SWEEP_REQUEST/SWEEP_CANCEL) órfãs num contexto zumbi — os botões do
+  // popup parariam de funcionar até um F5. Loops antigos se autodestroem via
+  // contextValid(); o lock compartilhado evita duas varreduras simultâneas.
   takeoverOldInstance();
   void bootstrap();
 
@@ -381,8 +397,9 @@ async function sweepAllowedForCurrentFolder(): Promise<SweepCoverage> {
  * devolvendo o painel de leitura ao estado anterior à varredura.
  */
 async function sweepFolder(manual: boolean): Promise<{ opened: number; skipped: number }> {
-  if (sweeping) return { opened: 0, skipped: 0 };
+  if (sweeping || sharedSweeping()) return { opened: 0, skipped: 0 };
   sweeping = true;
+  setSharedSweeping(true);
   sweepCancelRequested = false;
   const summary = { opened: 0, skipped: 0 };
   try {
@@ -438,6 +455,7 @@ async function sweepFolder(manual: boolean): Promise<{ opened: number; skipped: 
     return summary;
   } finally {
     sweeping = false;
+    setSharedSweeping(false);
     if (contextValid()) {
       try {
         await send({

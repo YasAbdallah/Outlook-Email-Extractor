@@ -69,7 +69,7 @@ describe('verificação em segundo plano', () => {
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
-  it('SWEEP_FOLDER reseta o contador e entrega SWEEP_REQUEST às abas', async () => {
+  it('SWEEP_FOLDER reseta o contador e entrega SWEEP_REQUEST às abas (modo DOM)', async () => {
     const sendMessage = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('chrome', {
       tabs: { query: vi.fn().mockResolvedValue([{ id: 1 }, { id: 2 }]), sendMessage },
@@ -80,12 +80,13 @@ describe('verificação em segundo plano', () => {
     addSweepExtracted(5);
     expect(getSweepExtracted()).toBe(5);
 
+    // Graph desabilitado por padrão: modo DOM, resposta com a quantidade de abas.
     const response = await handleRequest({ type: 'SWEEP_FOLDER' });
-    expect(response).toEqual({ ok: true, data: { started: true } });
+    expect(response).toEqual({ ok: true, data: { delivered: 2, mode: 'dom' } });
     expect(getSweepExtracted()).toBe(0);
-    // O fallback DOM roda em segundo plano (Graph desabilitado por padrão).
-    await vi.waitFor(() => {
-      expect(sendMessage).toHaveBeenCalledWith(1, expect.objectContaining({ type: 'SWEEP_REQUEST' }));
-    });
+    expect(sendMessage).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ type: 'SWEEP_REQUEST' }),
+    );
   });
 });
