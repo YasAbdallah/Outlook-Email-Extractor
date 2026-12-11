@@ -35,6 +35,18 @@ describe('adapter do Outlook (fixtures sintéticas)', () => {
     });
   });
 
+  it('readFolderName devolve o nome do DOM e null sem indicador (sem fallback de URL)', () => {
+    const withIndicator = dom('outlook-list.html', 'https://outlook.cloud.microsoft/mail/id/OpacoID123');
+    expect(adapter.readFolderName(withIndicator)).toBe('Caixa de entrada');
+
+    // Sem indicador: null (a varredura automática NUNCA usa fallback de URL —
+    // a chave cairia no padrão "Caixa de entrada", que não casa com regras de
+    // pastas específicas).
+    const bare = new JSDOM('<html><body><div></div></body></html>', { url: 'https://outlook.cloud.microsoft/mail/id/OpacoID123' }).window.document;
+    expect(adapter.readFolderName(bare)).toBeNull();
+    expect(adapter.getFolderInfo(bare, 'https://outlook.cloud.microsoft/mail/id/OpacoID123').folderKey).toBe('caixa-de-entrada');
+  });
+
   it('sanitiza glifos de ícone e caracteres invisíveis no nome da pasta', () => {
     const url = 'https://outlook.cloud.microsoft/mail/id/x';
     const html = `<div role="tree"><div role="treeitem" aria-selected="true">\uE0A0Projeto Vivo FUST\u200B, 3 selecionado</div></div>`;

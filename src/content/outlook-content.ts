@@ -3,6 +3,7 @@ import { browserDomReader, OutlookAdapter } from '@/content/outlook-adapter';
 import { RuntimeRequestSchema, RuntimeResponseSchema } from '@/shared/schemas';
 import type { DetectedCandidatesPayload, FolderState, RuntimeRequest } from '@/shared/types';
 import { createCorrelationId } from '@/shared/utils/id';
+import { slug } from '@/shared/utils/slug';
 import { fnv1a, sanitizeDisplayName } from '@/shared/utils/text';
 
 interface StatusData {
@@ -205,13 +206,36 @@ async function scan(includeRows: boolean): Promise<void> {
   // leitura daquela mensagem (auto-open), que extrai e mescla o corpo.
   if (includeRows && status.autoOpenEnabled && !sweeping) {
     // Baseline persistido: carrega na 1ª varredura de cada pasta (sobrevive ao
-    // desligamento) e salva após cada delta.
-    if (baselineLoadedForFolder !== folder.folderKey) {
-      await loadBaseline(folder.folderKey);
-      baselineLoadedForFolder = folder.folderKey;
+    // desligamento) e salva após cada delta. Chave pelo nome REAL da pasta
+    // (DOM) quando legível — nunca pela síntese de URL.
+    const baselineFolder = adapter.readFolderName(document) ?? folder.folderKey;
+    if (baselineLoadedForFolder !== baselineFolder) {
+      await loadBaseline(baselineFolder);
+      baselineLoadedForFolder = baselineFolder;
     }
-    await detectArrivals({ ...status, folderKey: folder.folderKey });
+    await detectArrivals({ ...status, folderKey: baselineFolder });
+    // Motor de varredura automática: toda pasta coberta por regras é varrida
+    // (uma vez por sessão) assim que o nome dela fica legível no DOM.
+    void maybeAutoSweep();
   }
+}
+
+/** Varredura automática por pasta coberta — uma vez por sessão da página. */
+const autoSweptFolders = new Set<string>();
+
+async function maybeAutoSweep(): Promise<void> {
+  const name = adapter.readFolderName(document);
+  if (!name) return; // indicador ainda não renderizado: scans seguintes retomam
+  const folderKey = slug(name);
+  if (autoSweptFolders.has(folderKey)) return;
+  autoSweptFolders.add(folderKey);
+  const coverage = await sweepAllowedForCurrentFolder();
+  if (!coverage.allowed) {
+    console.info(`[OEE] pasta "${name}" não coberta por regras ativas: varredura automática ignorada.`);
+    return;
+  }
+  console.info('[OEE] pasta coberta pelas regras: varredura automática (Leitura assistida).');
+  await sweepFolder(false);
 }
 
 /**
@@ -303,6 +327,20 @@ function openRow(row: HTMLElement): void {
   row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
 }
 
+/**
+ * Espera (limitada) o nome da pasta ficar legível no DOM. O fallback de URL
+ * do adapter gera chaves sintéticas (`pasta <id>`) que nunca casam com as
+ * regras — varreduras automáticas só correm com o nome REAL da pasta.
+ */
+async function currentFolderReady(maxRounds = 6, delayMs = 400): Promise<{ folderKey: string; displayName: string } | null> {
+  for (let round = 0; round < maxRounds; round += 1) {
+    const name = adapter.readFolderName(document);
+    if (name) return { folderKey: slug(name), displayName: name };
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+  return null;
+}
+
 /** A varredura completa só roda em pastas cobertas por regras ativas;
  * o escopo temporal (acervo completo vs não lidas) vem das regras. */
 interface SweepCoverage {
@@ -312,7 +350,11 @@ interface SweepCoverage {
 }
 
 async function sweepAllowedForCurrentFolder(): Promise<SweepCoverage> {
-  const folder = adapter.getFolderInfo(document, window.location.href);
+  const folder = await currentFolderReady();
+  if (!folder) {
+    console.info('[OEE] varredura ignorada: nome da pasta ainda não legível no DOM (sem fallback de URL para regras).');
+    return { allowed: false, folderKey: '', historyMode: 'futureOnly' };
+  }
   try {
     const data = await send({ type: 'SWEEP_CHECK', payload: { folderKey: folder.folderKey } });
     const allowed = (data as { allowed?: boolean } | null)?.allowed === true;
@@ -401,7 +443,9 @@ async function sweepFolder(manual: boolean): Promise<{ opened: number; skipped: 
         await send({
           type: 'SWEEP_REPORT',
           payload: {
-            folderKey: adapter.getFolderInfo(document, window.location.href).folderKey,
+            folderKey: adapter.readFolderName(document)
+              ? slug(adapter.readFolderName(document)!)
+              : adapter.getFolderInfo(document, window.location.href).folderKey,
             opened: summary.opened,
             skipped: summary.skipped,
           },
@@ -531,15 +575,14 @@ async function bootstrap(): Promise<void> {
         getFolderKey: () => adapter.getFolderInfo(document, window.location.href).folderKey,
         onMutation: () => scanOnce(true),
         onRouteChange: async () => {
+          // A varredura automática é disparada pelo scan (talvezAutoSweep),
+          // que espera o nome real da pasta ficar legível no DOM.
           await scanOnce(true);
-          const fresh = await getStatus();
-          if (fresh.autoOpenEnabled) await sweepFolder(false);
         },
       },
       status.debounceMs,
     );
     await scanOnce(true);
-    if (status.autoOpenEnabled) await sweepFolder(false);
   } catch (error) {
     console.warn('[OEE] inicialização falhou:', error instanceof Error ? error.message.slice(0, 200) : error);
   }

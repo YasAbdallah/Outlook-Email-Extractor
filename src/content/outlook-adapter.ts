@@ -111,14 +111,8 @@ export class OutlookAdapter {
   }
 
   getFolderInfo(document: Document, url: string): FolderInfo {
-    const indicator = firstMatching(document, this.reader, this.selectors.folderIndicator);
-    if (indicator) {
-      const raw = sanitizeDisplayName(
-        this.reader.attribute(indicator, 'aria-label') ?? this.reader.text(indicator) ?? '',
-      );
-      const fromDom = sanitizeFolderName(raw);
-      if (fromDom) return { folderKey: slug(fromDom), displayName: fromDom };
-    }
+    const fromDom = this.readFolderName(document);
+    if (fromDom) return { folderKey: slug(fromDom), displayName: fromDom };
 
     let fromUrl: string | null = null;
     try {
@@ -138,6 +132,21 @@ export class OutlookAdapter {
 
     const displayName = fromUrl ?? 'Caixa de entrada';
     return { folderKey: slug(displayName), displayName };
+  }
+
+  /**
+   * Nome da pasta lido EXCLUSIVAMENTE do DOM (indicador da pasta atual).
+   * `null` quando o indicador não existe ou ainda não renderizou — usado
+   * pela varredura automática para NUNCA comparar a regra contra o fallback
+   * de URL (IDs opacos do novo Outlook nunca casam com pastas cadastradas).
+   */
+  readFolderName(document: Document): string | null {
+    const indicator = firstMatching(document, this.reader, this.selectors.folderIndicator);
+    if (!indicator) return null;
+    const raw = sanitizeDisplayName(
+      this.reader.attribute(indicator, 'aria-label') ?? this.reader.text(indicator) ?? '',
+    );
+    return sanitizeFolderName(raw) || null;
   }
 
   detectCandidates(
