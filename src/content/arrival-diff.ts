@@ -55,6 +55,19 @@ export function arrivalIdentity(
   return null;
 }
 
+/**
+ * Detecta baselines LEGADOS (formatos anteriores ao `c:`/`k:`). Um baseline
+ * legado não casa com as identidades atuais: tratá-lo como válido fazia
+ * TODA a caixa parecer "nova" na primeira execução → abertura em massa
+ * ciclo após ciclo (o loop percebido pelo usuário). Baseline legado é
+ * descartado: a população inicial regravará tudo no formato atual.
+ */
+export function isLegacyBaseline(persisted: Record<string, string>): boolean {
+  const keys = Object.keys(persisted);
+  if (keys.length === 0) return false;
+  return !keys.some((key) => key.startsWith('c:') || key.startsWith('k:'));
+}
+
 export function diffArrivals<T extends ArrivalRow>(
   rows: readonly T[],
   known: Map<string, string>,

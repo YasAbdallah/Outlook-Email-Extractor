@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arrivalIdentity, diffArrivals } from '@/content/arrival-diff';
+import { arrivalIdentity, diffArrivals, isLegacyBaseline } from '@/content/arrival-diff';
 
 function row(id: string, signature: string, element = `el-${id}`) {
   return { id, signature, element };
@@ -73,5 +73,19 @@ describe('arrivalIdentity (identidade estável da linha)', () => {
 
   it('id de conversa vence a chave estável quando ambos existem', () => {
     expect(arrivalIdentity('conv-2', 'noc@empresa.com|Assunto', 'hash-t')?.id).toBe('c:conv-2');
+  });
+});
+
+describe('isLegacyBaseline (migração de formato)', () => {
+  it('baseline com formato atual (c:/k:) é válido', () => {
+    expect(isLegacyBaseline({ 'c:conv-1': 't:h', 'k:noc|Assunto': 'k:noc|Assunto' })).toBe(false);
+  });
+
+  it('baseline legado (ids derivados do texto puro) é descartado', () => {
+    expect(isLegacyBaseline({ 'hash:abc': 'hash:abc', 'msg-0001': 'hash-x' })).toBe(true);
+  });
+
+  it('baseline vazio não é legado', () => {
+    expect(isLegacyBaseline({})).toBe(false);
   });
 });

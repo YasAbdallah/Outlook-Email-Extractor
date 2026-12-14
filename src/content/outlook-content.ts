@@ -1,6 +1,6 @@
 import { OutlookDomObserver } from '@/content/dom-observer';
 import { browserDomReader, OutlookAdapter } from '@/content/outlook-adapter';
-import { arrivalIdentity, diffArrivals } from '@/content/arrival-diff';
+import { arrivalIdentity, diffArrivals, isLegacyBaseline } from '@/content/arrival-diff';
 import { RuntimeRequestSchema, RuntimeResponseSchema } from '@/shared/schemas';
 import type { DetectedCandidatesPayload, FolderState, RuntimeRequest } from '@/shared/types';
 import { createCorrelationId } from '@/shared/utils/id';
@@ -225,12 +225,22 @@ async function scan(includeRows: boolean): Promise<void> {
     // Baseline persistido: carrega na 1ª varredura de cada pasta (sobrevive ao
     // desligamento) e salva após cada delta. Chave pelo nome REAL da pasta
     // (DOM) quando legível — nunca pela síntese de URL.
-    const baselineFolder = adapter.readFolderName(document) ?? folder.folderKey;
+    // A chave do baseline é SEMPRE o nome real da pasta (DOM). Fallback de
+    // URL/padrão aqui fazia a chave oscilar entre re-renders (indicador
+    // transitoriamente ausente) → troca de baseline → todas as conversas
+    // "desconhecidas" → chegadas fantasma → varredura em loop. Sem nome
+    // legível, a passada de chegadas é adiada para o próximo scan.
+    const baselineFolder = adapter.readFolderName(document);
+    if (!baselineFolder) return;
     if (baselineLoadedForFolder !== baselineFolder) {
       await loadBaseline(baselineFolder);
       baselineLoadedForFolder = baselineFolder;
     }
-    await detectArrivals({ ...status, folderKey: baselineFolder });
+    // Escopo aprendido: pastas `Somente futuras` abrem somente chegadas
+    // NÃO LIDAS (o resto entra no baseline sem extração) — a varredura
+    // acontece apenas quando chega e-mail novo.
+    const scope = folderScopeCache.get(baselineFolder);
+    await detectArrivals({ ...status, folderKey: baselineFolder }, { unreadOnly: scope === 'futureOnly' });
     // Motor de varredura automática: toda pasta coberta por regras é varrida
     // (uma vez por sessão) assim que o nome dela fica legível no DOM.
     void maybeAutoSweep();
@@ -273,6 +283,10 @@ let arrivalBaselineReady = false;
 let baselineLoadedForFolder: string | null = null;
 let lastSavedBaselineJson = '';
 
+/** Escopo aprendido por pasta (SWEEP_CHECK / varredura): pastas `Somente
+ * futuras` processam apenas chegadas NÃO LIDAS no scan periódico. */
+const folderScopeCache = new Map<string, 'futureOnly' | 'accessibleHistory'>();
+
 async function loadBaseline(folderKey: string): Promise<void> {
   knownConversations.clear();
   arrivalBaselineReady = false;
@@ -280,6 +294,15 @@ async function loadBaseline(folderKey: string): Promise<void> {
   try {
     const data = await send({ type: 'GET_FOLDER_BASELINE', payload: { folderKey } });
     const persisted = (data as { baseline?: Record<string, string> } | null)?.baseline ?? {};
+    if (isLegacyBaseline(persisted)) {
+      // Baseline LEGADO (formatos anteriores ao c:/k:): não casa com as
+      // identidades atuais — tratá-lo como válido fazia TODA a caixa parecer
+      // "nova" na primeira execução, com abertura em massa ciclo após ciclo
+      // (o loop sem pausa). Descartado: a população regrava no formato
+      // atual SEM abrir mensagens.
+      console.info('[OEE] baseline em formato legado descartado: repopulando sem abrir mensagens.');
+      return;
+    }
     for (const [key, signature] of Object.entries(persisted)) knownConversations.set(key, signature);
     // Com baseline persistido, chegadas do período desligado são detectadas já no 1º scan.
     arrivalBaselineReady = Object.keys(persisted).length > 0;
@@ -389,6 +412,7 @@ async function sweepAllowedForCurrentFolder(): Promise<SweepCoverage> {
     const data = await send({ type: 'SWEEP_CHECK', payload: { folderKey: folder.folderKey } });
     const allowed = (data as { allowed?: boolean } | null)?.allowed === true;
     const historyMode = (data as { historyMode?: 'accessibleHistory' | 'futureOnly' } | null)?.historyMode ?? 'futureOnly';
+    folderScopeCache.set(folder.folderKey, historyMode);
     return { allowed, folderKey: folder.folderKey, historyMode };
   } catch (error) {
     if (error instanceof Error && error.message.includes('invalidado')) warnContext();
