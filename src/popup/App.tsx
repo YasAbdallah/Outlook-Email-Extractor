@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, ExternalLink, Mail, ScanSearch, Square } from 'lucide-react';
+import { BookOpen, ChevronRight, ExternalLink, Mail, ScanSearch, Square } from 'lucide-react';
 import { openWiki } from '@/shared/utils/open-wiki';
 import { useT, useUiStore } from '@/ui/store';
-import { Badge, Button, Card, CardContent, Switch } from '@/ui/components';
+import { Badge, Card, CardContent, Switch, WayBand, WayCount } from '@/ui/components';
 
 export default function App() {
   const t = useT();
@@ -102,37 +102,54 @@ export default function App() {
             <span>{t('monitoring')}</span>
             <Switch checked={settings.monitoringEnabled} onCheckedChange={(value) => void setMonitoring(value)} />
           </label>
-          <div className="grid grid-cols-3 gap-2">
-            {([
-              [t('pending'), pending],
-              [t('analyzed'), analyzed],
-              [t('sweepExtractedCount'), sweepExtracted],
-            ] as const).map(([label, value]) => (
-              <div key={label} className="rounded-lg border border-border/70 bg-muted/40 p-2 text-center">
-                <p className="truncate text-[10px] font-medium text-muted-foreground" title={label}>{label}</p>
-                <p className="text-lg font-semibold tabular-nums tracking-tight">{ready ? value : '—'}</p>
-              </div>
-            ))}
+          <div className="space-y-1.5">
+            <WayBand onClick={() => openDashboard()} ariaLabel={t('pending')}>
+              <span className="font-medium">{t('pending')}</span>
+              <WayCount value={ready ? pending : '—'} className="text-amber-500" />
+            </WayBand>
+            <WayBand onClick={() => openDashboard()} ariaLabel={t('analyzed')}>
+              <span className="font-medium">{t('analyzed')}</span>
+              <WayCount value={ready ? analyzed : '—'} className="text-emerald-500" />
+            </WayBand>
+            <WayBand ariaLabel={t('sweepExtractedCount')}>
+              <span className="font-medium text-muted-foreground">{t('sweepExtractedCount')}</span>
+              <WayCount value={ready ? sweepExtracted : '—'} className="text-primary" />
+            </WayBand>
           </div>
-          <Button className="w-full" onClick={openDashboard}>
-            <ExternalLink className="h-4 w-4" /> {t('openDashboard')}
-          </Button>
+          <WayBand onClick={openDashboard} ariaLabel={t('openDashboard')}>
+            <span className="flex items-center gap-2">
+              <ExternalLink className="h-4 w-4" aria-hidden />
+              <span className="font-medium">{t('openDashboard')}</span>
+            </span>
+            <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+          </WayBand>
           {settings.autoOpenEnabled ? (
             <>
               <div className="grid grid-cols-[2fr_1fr] gap-2">
-                <Button className="w-full" variant="outline" onClick={() => void triggerSweep()}>
-                  <ScanSearch className="h-4 w-4" /> {t('sweepNow')}
-                </Button>
-                <Button className="w-full" variant="outline" onClick={() => void stopSweep()}>
-                  <Square className="h-4 w-4" /> {t('sweepStop')}
-                </Button>
+                <WayBand onClick={() => void triggerSweep()} ariaLabel={t('sweepNow')}>
+                  <span className="flex items-center gap-2">
+                    <ScanSearch className="h-4 w-4" aria-hidden />
+                    <span className="font-medium">{t('sweepNow')}</span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+                </WayBand>
+                <WayBand onClick={() => void stopSweep()} ariaLabel={t('sweepStop')}>
+                  <span className="flex items-center gap-2">
+                    <Square className="h-4 w-4" aria-hidden />
+                    <span className="font-medium">{t('sweepStop')}</span>
+                  </span>
+                </WayBand>
               </div>
               {sweepInfo ? <p className="text-[11px] text-muted-foreground">{sweepInfo}</p> : null}
             </>
           ) : null}
-          <Button className="w-full" variant="ghost" onClick={openWiki}>
-            <BookOpen className="h-4 w-4" /> {t('openWiki')}
-          </Button>
+          <WayBand onClick={openWiki} ariaLabel={t('openWiki')}>
+            <span className="flex items-center gap-2">
+              <BookOpen className="h-4 w-4" aria-hidden />
+              <span className="font-medium">{t('openWiki')}</span>
+            </span>
+            <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+          </WayBand>
         </CardContent>
       </Card>
 

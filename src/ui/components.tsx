@@ -204,3 +204,49 @@ export function Dialog({ open, onOpenChange, title, children, trigger, wide }: {
     </DialogPrimitive.Root>
   );
 }
+
+/**
+ * Banda de wayfinding: uma decisão por linha, com o estado/contagem à
+ * direita e o marcador travado à borda (borda completa + tinte — nunca
+ * barra unilateral). Controle padrão da web: button quando há onClick.
+ */
+export function WayBand({
+  active = false,
+  onClick,
+  children,
+  className,
+  ariaLabel,
+}: {
+  active?: boolean;
+  onClick?: () => void;
+  children: ReactNode;
+  className?: string;
+  ariaLabel?: string;
+}) {
+  const classes = cn(
+    'flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm transition-colors',
+    active
+      ? 'border-primary/50 bg-primary/10 text-primary'
+      : 'border-border bg-card text-foreground',
+    onClick && !active && 'hover:border-primary/40 hover:bg-secondary',
+    onClick && 'cursor-pointer text-left',
+    className,
+  );
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} aria-label={ariaLabel} className={classes}>
+        {children}
+      </button>
+    );
+  }
+  return <div className={classes}>{children}</div>;
+}
+
+/** Contagem monumental (tabular-nums) usada nas bandas de wayfinding. */
+export function WayCount({ value, className }: { value: number | string; className?: string }) {
+  return (
+    <span className={cn('text-xl font-semibold tabular-nums tracking-tight', className)}>
+      {value}
+    </span>
+  );
+}
