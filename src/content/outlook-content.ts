@@ -299,8 +299,9 @@ async function detectArrivals(status: StatusData): Promise<void> {
   const currentIds = new Set<string>();
 
   for (const row of rows) {
-    const conversationId = row.getAttribute('data-convid') ?? row.getAttribute('data-item-id');
-    if (!conversationId) continue;
+    // Identidade estável: id de conversa quando existe; fallback = hash do
+    // texto da linha (linhas do Outlook real nem sempre têm data-convid).
+    const conversationId = rowId(row);
     currentIds.add(conversationId);
     const signature = fnv1a(sanitizeDisplayName(row.textContent ?? ''));
     const known = knownConversations.get(conversationId);
@@ -318,6 +319,10 @@ async function detectArrivals(status: StatusData): Promise<void> {
     if (!currentIds.has(key)) knownConversations.delete(key);
   }
   await saveBaseline(status.folderKey ?? '');
+  // O baseline em memória AGORA é a referência: qualquer conversa nova a partir
+  // daqui é uma chegada real — mesmo na primeira sessão (baseline vazio ao
+  // carregar) ou após troca de chave de pasta.
+  if (!arrivalBaselineReady && knownConversations.size > 0) arrivalBaselineReady = true;
 
   if (arrivals.length === 0) return;
   console.info(`[OEE] chegada detectada · ${arrivals.length} nova(s) linha(s) na pasta. Extraindo…`);
