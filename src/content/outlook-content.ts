@@ -1,6 +1,6 @@
 import { OutlookDomObserver } from '@/content/dom-observer';
 import { browserDomReader, OutlookAdapter } from '@/content/outlook-adapter';
-import { diffArrivals } from '@/content/arrival-diff';
+import { arrivalIdentity, diffArrivals } from '@/content/arrival-diff';
 import { pickSweepRows } from '@/content/sweep-scope';
 import { RuntimeRequestSchema, RuntimeResponseSchema } from '@/shared/schemas';
 import type { DetectedCandidatesPayload, FolderState, RuntimeRequest } from '@/shared/types';
@@ -297,15 +297,19 @@ async function saveBaseline(folderKey: string): Promise<void> {
 
 async function detectArrivals(status: StatusData): Promise<void> {
   const rows = adapter.listRows(document).filter((row): row is HTMLElement => row instanceof HTMLElement);
+  const folder = adapter.getFolderInfo(document, window.location.href);
 
-  // Identidade estável: id de conversa quando existe; fallback = hash do
-  // texto da linha (linhas do Outlook real nem sempre têm data-convid).
+  // Identidade ESTÁVEL por linha (ver rowIdentity/arrivalIdentity): id de
+  // conversa do DOM quando existe; remetente|assunto quando não; linhas não
+  // identificáveis ficam FORA do baseline — forçar um id derivado do texto
+  // gerava chegadas fantasma (lista virtualizada + jitter de texto) e a
+  // varredura reabria mensagens em loop, sem pausa.
   const diff = diffArrivals(
-    rows.map((row) => ({
-      id: rowId(row),
-      signature: fnv1a(sanitizeDisplayName(row.textContent ?? '')),
-      element: row,
-    })),
+    rows.flatMap((row) => {
+      const identity = rowIdentity(row, folder);
+      if (!identity) return [];
+      return [{ ...identity, element: row }];
+    }),
     knownConversations,
     arrivalBaselineReady,
   );
@@ -484,6 +488,22 @@ function rowId(row: HTMLElement): string {
   );
 }
 
+/**
+ * Identidade ESTÁVEL da linha para chegadas e varredura (ver arrivalIdentity
+ * em arrival-diff.ts): id de conversa do DOM quando existe; senão a
+ * combinação remetente|assunto lida pelo próprio adapter. Linhas sem
+ * identidade confiável devolvem null e ficam FORA do baseline — derivar id
+ * do texto puro gerava chegadas fantasma (lista virtualizada + jitter de
+ * texto) e a varredura reabria mensagens em loop, sem pausa.
+ */
+function rowIdentity(row: HTMLElement, folder: { folderKey: string; displayName: string }): { id: string; signature: string } | null {
+  return arrivalIdentity(
+    row.getAttribute('data-convid') ?? row.getAttribute('data-item-id'),
+    adapter.rowStableKey(row, folder),
+    fnv1a(sanitizeDisplayName(row.textContent ?? '')),
+  );
+}
+
 function selectedRowId(): string | null {
   const selected = document.querySelector('[role="option"][aria-selected="true"], [data-convid][aria-selected="true"]');
   if (!(selected instanceof HTMLElement)) return null;
@@ -549,31 +569,44 @@ function listScrollContainer(): HTMLElement | null {
   return null;
 }
 
+/** Teto absoluto de rodadas do acervo completo: rede de segurança contra
+ * loops (mesmo com re-renderizações imprevisíveis do Outlook). */
+const SWEEP_HISTORY_MAX_ROUNDS = 60;
+
 /**
  * Acervo completo: abre as linhas visíveis e, ao terminar cada lote,
  * rola a lista para o fim para o Outlook carregar mensagens mais antigas;
- * repete até que NENHUMA linha nova apareça em rodadas seguidas.
+ * repete até que NENHUMA linha nova apareça em rodadas seguidas. O
+ * acompanhamento usa identidade ESTÁVEL (ver rowIdentity): ids derivados
+ * do texto re-processavam linhas a cada re-render e impediam a
+ * convergência.
  */
 async function sweepAllHistory(status: StatusData, summary: { opened: number; skipped: number }): Promise<void> {
   const seen = new Set<string>();
+  const folder = adapter.getFolderInfo(document, window.location.href);
   let idleRounds = 0;
-  while (contextValid() && idleRounds < 4) {
+  let rounds = 0;
+  while (contextValid() && idleRounds < 4 && rounds < SWEEP_HISTORY_MAX_ROUNDS) {
+    rounds += 1;
     if (sweepCancelRequested) {
       console.info('[OEE] varredura interrompida pelo usuário.');
       return;
     }
-    // Acervo completo: TODAS as linhas carregadas (sem filtro de não lidas).
-    const rows = pickSweepRows(
-      adapter
-        .listRows(document)
-        .filter((row): row is HTMLElement => row instanceof HTMLElement)
-        .map((row) => ({ row, unread: adapter.isRowUnread(row) })),
-      'accessibleHistory',
-    ).filter((row) => !seen.has(rowId(row)));
-    for (const row of rows) seen.add(rowId(row));
-    if (rows.length > 0) {
+    // Acervo completo: TODAS as linhas carregadas (sem filtro de não lidas),
+    // com identidade ESTÁVEL — ids derivados do texto re-processavam linhas
+    // a cada re-render da lista virtualizada e impediam a convergência.
+    const entries = adapter
+      .listRows(document)
+      .filter((row): row is HTMLElement => row instanceof HTMLElement)
+      .map((row) => {
+        const identity = rowIdentity(row, folder);
+        return { row, id: identity?.id ?? rowId(row) };
+      })
+      .filter((entry) => !seen.has(entry.id));
+    for (const entry of entries) seen.add(entry.id);
+    if (entries.length > 0) {
       idleRounds = 0;
-      await openRows(rows, status, summary);
+      await openRows(entries.map((entry) => entry.row), status, summary);
     }
     if (!contextValid()) return;
     // Carrega mais histórico: rola a lista até o fim.

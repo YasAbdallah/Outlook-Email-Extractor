@@ -285,8 +285,7 @@ export class OutlookAdapter {
     folder: FolderInfo,
     body: string | null,
     detectedAt: string,
-  ): DetectedEmailCandidate {
-    let senderText = this.readField(row, this.selectors.sender) ?? this.readSenderFromAttributes(row);
+  ): DetectedEmailCandidate {    let senderText = this.readField(row, this.selectors.sender) ?? this.readSenderFromAttributes(row);
     let subject = this.readField(row, this.selectors.subject);
     let sentAt = this.readDate(row, this.selectors.sentAt);
     const recipientsText = this.readField(row, this.selectors.recipients);
@@ -317,6 +316,17 @@ export class OutlookAdapter {
       detectedAt,
       attributes,
     });
+  }
+
+  /**
+   * Chave estável da linha (remetente|assunto) para identidade de chegadas:
+   * imune a jitter de texto da lista virtualizada (horários relativos,
+   * re-renders). `null` quando a linha não expõe remetente nem assunto.
+   */
+  rowStableKey(row: Element, folder: FolderInfo): string | null {
+    const detail = this.readRow(row, folder, null, new Date().toISOString());
+    const key = `${detail.sender.address ?? detail.sender.name ?? ''}|${detail.subject ?? ''}`;
+    return key === '|' ? null : key;
   }
 
   private readOpenedMessage(

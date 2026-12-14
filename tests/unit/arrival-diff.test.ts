@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffArrivals } from '@/content/arrival-diff';
+import { arrivalIdentity, diffArrivals } from '@/content/arrival-diff';
 
 function row(id: string, signature: string, element = `el-${id}`) {
   return { id, signature, element };
@@ -49,5 +49,29 @@ describe('diff de chegadas (baseline da pasta)', () => {
     const known = new Map<string, string>([['a', 'h-a']]);
     const result = diffArrivals([row('novo', 'h-novo', 'elemento-dom')], known, true);
     expect(result.arrivals[0]?.element).toBe('elemento-dom');
+  });
+});
+
+describe('arrivalIdentity (identidade estável da linha)', () => {
+  it('com id de conversa: id estável e assinatura de texto (pega respostas na thread)', () => {
+    expect(arrivalIdentity('conv-1', 'noc@empresa.com|Assunto', 'hash-t')).toEqual({
+      id: 'c:conv-1',
+      signature: 't:hash-t',
+    });
+  });
+
+  it('sem id de conversa: remetente|assunto como id E assinatura — imune a jitter de texto', () => {
+    expect(arrivalIdentity(null, 'noc@empresa.com|Assunto', 'hash-t')).toEqual({
+      id: 'k:noc@empresa.com|Assunto',
+      signature: 'k:noc@empresa.com|Assunto',
+    });
+  });
+
+  it('linha não identificável fica FORA do baseline (sem chegadas fantasma)', () => {
+    expect(arrivalIdentity(null, null, 'hash-t')).toBeNull();
+  });
+
+  it('id de conversa vence a chave estável quando ambos existem', () => {
+    expect(arrivalIdentity('conv-2', 'noc@empresa.com|Assunto', 'hash-t')?.id).toBe('c:conv-2');
   });
 });

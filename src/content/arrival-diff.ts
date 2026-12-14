@@ -29,6 +29,32 @@ export interface ArrivalDiffResult<T extends ArrivalRow = ArrivalRow> {
   ready: boolean;
 }
 
+/**
+ * Identidade ESTÁVEL de uma linha para a detecção de chegadas.
+ *
+ * A identidade nunca pode derivar só do texto da linha: a lista do Outlook
+ * é virtualizada (linhas saem e voltam do DOM) e re-renderiza textos
+ * voláteis (horários relativos, estado de leitura). Identidade instável
+ * gera chegadas fantasma → reabertura em loop, sem pausa.
+ *
+ * - `domId` (data-convid/data-item-id): identidade real do Outlook;
+ *   a assinatura pode ser o texto integral (pega respostas na thread).
+ * - `stableKey` (remetente|assunto do próprio adapter): id e assinatura
+ *   idênticos — imunes a jitter de texto (chegada só quando essa
+ *   combinação é nova).
+ * - Sem nenhum dos dois: a linha não entra no baseline (não identificável
+ *   de forma confiável; forçar um id de texto gerava o loop).
+ */
+export function arrivalIdentity(
+  domId: string | null,
+  stableKey: string | null,
+  textHash: string,
+): ArrivalRow | null {
+  if (domId) return { id: `c:${domId}`, signature: `t:${textHash}` };
+  if (stableKey) return { id: `k:${stableKey}`, signature: `k:${stableKey}` };
+  return null;
+}
+
 export function diffArrivals<T extends ArrivalRow>(
   rows: readonly T[],
   known: Map<string, string>,
