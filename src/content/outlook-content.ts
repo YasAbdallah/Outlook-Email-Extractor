@@ -1,5 +1,6 @@
 import { OutlookDomObserver } from '@/content/dom-observer';
 import { browserDomReader, OutlookAdapter } from '@/content/outlook-adapter';
+import { diffArrivals } from '@/content/arrival-diff';
 import { RuntimeRequestSchema, RuntimeResponseSchema } from '@/shared/schemas';
 import type { DetectedCandidatesPayload, FolderState, RuntimeRequest } from '@/shared/types';
 import { createCorrelationId } from '@/shared/utils/id';
@@ -295,43 +296,31 @@ async function saveBaseline(folderKey: string): Promise<void> {
 
 async function detectArrivals(status: StatusData): Promise<void> {
   const rows = adapter.listRows(document).filter((row): row is HTMLElement => row instanceof HTMLElement);
-  const arrivals: HTMLElement[] = [];
-  const currentIds = new Set<string>();
 
-  for (const row of rows) {
-    // Identidade estável: id de conversa quando existe; fallback = hash do
-    // texto da linha (linhas do Outlook real nem sempre têm data-convid).
-    const conversationId = rowId(row);
-    currentIds.add(conversationId);
-    const signature = fnv1a(sanitizeDisplayName(row.textContent ?? ''));
-    const known = knownConversations.get(conversationId);
-    if (known === undefined) {
-      // Chegada: conversa não existia no baseline (persistido) desta pasta.
-      if (arrivalBaselineReady) arrivals.push(row);
-    } else if (known !== signature) {
-      arrivals.push(row);
-    }
-    knownConversations.set(conversationId, signature);
-  }
-
-  // Poda: remove do baseline conversas que saíram da lista visível.
-  for (const key of [...knownConversations.keys()]) {
-    if (!currentIds.has(key)) knownConversations.delete(key);
-  }
+  // Identidade estável: id de conversa quando existe; fallback = hash do
+  // texto da linha (linhas do Outlook real nem sempre têm data-convid).
+  const diff = diffArrivals(
+    rows.map((row) => ({
+      id: rowId(row),
+      signature: fnv1a(sanitizeDisplayName(row.textContent ?? '')),
+      element: row,
+    })),
+    knownConversations,
+    arrivalBaselineReady,
+  );
+  knownConversations.clear();
+  for (const [key, signature] of diff.known) knownConversations.set(key, signature);
+  arrivalBaselineReady = diff.ready;
   await saveBaseline(status.folderKey ?? '');
-  // O baseline em memória AGORA é a referência: qualquer conversa nova a partir
-  // daqui é uma chegada real — mesmo na primeira sessão (baseline vazio ao
-  // carregar) ou após troca de chave de pasta.
-  if (!arrivalBaselineReady && knownConversations.size > 0) arrivalBaselineReady = true;
 
-  if (arrivals.length === 0) return;
-  console.info(`[OEE] chegada detectada · ${arrivals.length} nova(s) linha(s) na pasta. Extraindo…`);
-  for (const row of arrivals.slice(0, status.autoOpenMaxMessages)) {
+  if (diff.arrivals.length === 0) return;
+  console.info(`[OEE] chegada detectada · ${diff.arrivals.length} nova(s) linha(s) na pasta. Extraindo…`);
+  for (const arrival of diff.arrivals.slice(0, status.autoOpenMaxMessages)) {
     if (!contextValid()) {
       warnContext();
       return;
     }
-    openRow(row);
+    openRow(arrival.element);
     await new Promise((resolve) => setTimeout(resolve, status.autoOpenDelayMs));
     // Detalhe apenas: o corpo chega e é mesclado no registro existente.
     await scan(false);
