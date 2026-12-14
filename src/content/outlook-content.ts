@@ -1,6 +1,7 @@
 import { OutlookDomObserver } from '@/content/dom-observer';
 import { browserDomReader, OutlookAdapter } from '@/content/outlook-adapter';
 import { diffArrivals } from '@/content/arrival-diff';
+import { pickSweepRows } from '@/content/sweep-scope';
 import { RuntimeRequestSchema, RuntimeResponseSchema } from '@/shared/schemas';
 import type { DetectedCandidatesPayload, FolderState, RuntimeRequest } from '@/shared/types';
 import { createCorrelationId } from '@/shared/utils/id';
@@ -433,9 +434,14 @@ async function sweepFolder(manual: boolean): Promise<{ opened: number; skipped: 
     if (coverage.historyMode === 'accessibleHistory') {
       await sweepAllHistory(status, summary);
     } else {
-      const rows = adapter
-        .listRows(document)
-        .filter((row): row is HTMLElement => row instanceof HTMLElement && adapter.isRowUnread(row));
+      // Seleção estrita pelo Escopo temporal: apenas as NÃO LIDAS.
+      const rows = pickSweepRows(
+        adapter
+          .listRows(document)
+          .filter((row): row is HTMLElement => row instanceof HTMLElement)
+          .map((row) => ({ row, unread: adapter.isRowUnread(row) })),
+        coverage.historyMode,
+      );
       console.info(`[OEE] varredura de não lidas · pasta: ${folder.displayName} · ${rows.length} linha(s).`);
       await openRows(rows, status, summary);
     }
@@ -556,10 +562,14 @@ async function sweepAllHistory(status: StatusData, summary: { opened: number; sk
       console.info('[OEE] varredura interrompida pelo usuário.');
       return;
     }
-    const rows = adapter
-      .listRows(document)
-      .filter((row): row is HTMLElement => row instanceof HTMLElement)
-      .filter((row) => !seen.has(rowId(row)));
+    // Acervo completo: TODAS as linhas carregadas (sem filtro de não lidas).
+    const rows = pickSweepRows(
+      adapter
+        .listRows(document)
+        .filter((row): row is HTMLElement => row instanceof HTMLElement)
+        .map((row) => ({ row, unread: adapter.isRowUnread(row) })),
+      'accessibleHistory',
+    ).filter((row) => !seen.has(rowId(row)));
     for (const row of rows) seen.add(rowId(row));
     if (rows.length > 0) {
       idleRounds = 0;
