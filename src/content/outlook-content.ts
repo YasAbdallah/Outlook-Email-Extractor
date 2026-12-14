@@ -1,7 +1,6 @@
 import { OutlookDomObserver } from '@/content/dom-observer';
 import { browserDomReader, OutlookAdapter } from '@/content/outlook-adapter';
 import { arrivalIdentity, diffArrivals } from '@/content/arrival-diff';
-import { pickSweepRows } from '@/content/sweep-scope';
 import { RuntimeRequestSchema, RuntimeResponseSchema } from '@/shared/schemas';
 import type { DetectedCandidatesPayload, FolderState, RuntimeRequest } from '@/shared/types';
 import { createCorrelationId } from '@/shared/utils/id';
@@ -252,7 +251,14 @@ async function maybeAutoSweep(): Promise<void> {
     console.info(`[OEE] pasta "${name}" não coberta por regras ativas: varredura automática ignorada.`);
     return;
   }
-  console.info('[OEE] pasta coberta pelas regras: varredura automática (Leitura assistida).');
+  if (coverage.historyMode === 'futureOnly') {
+    // Somente futuras: novos e-mails são processados por CHEGADA (a cada
+    // varredura periódica). Caminhar pela pasta abrindo não lidas era o
+    // loop sem pausa relatado pelo usuário.
+    console.info('[OEE] escopo Somente futuras: chegadas processadas automaticamente; varredura completa desnecessária.');
+    return;
+  }
+  console.info('[OEE] pasta coberta (Histórico acessível): varredura automática do acervo.');
   await sweepFolder(false);
 }
 
@@ -295,7 +301,10 @@ async function saveBaseline(folderKey: string): Promise<void> {
   }
 }
 
-async function detectArrivals(status: StatusData): Promise<void> {
+async function detectArrivals(
+  status: StatusData,
+  options: { unreadOnly?: boolean } = {},
+): Promise<void> {
   const rows = adapter.listRows(document).filter((row): row is HTMLElement => row instanceof HTMLElement);
   const folder = adapter.getFolderInfo(document, window.location.href);
 
@@ -319,8 +328,14 @@ async function detectArrivals(status: StatusData): Promise<void> {
   await saveBaseline(status.folderKey ?? '');
 
   if (diff.arrivals.length === 0) return;
-  console.info(`[OEE] chegada detectada · ${diff.arrivals.length} nova(s) linha(s) na pasta. Extraindo…`);
-  for (const arrival of diff.arrivals.slice(0, status.autoOpenMaxMessages)) {
+  // Escopo `Somente futuras`: só e-mails NOVOS marcados como não lidos são
+  // abertos (as demais linhas apenas entram no baseline, sem extração).
+  const pendentes = options.unreadOnly
+    ? diff.arrivals.filter((arrival) => adapter.isRowUnread(arrival.element))
+    : diff.arrivals;
+  if (pendentes.length === 0) return;
+  console.info(`[OEE] chegada detectada · ${pendentes.length} nova(s) linha(s) na pasta. Extraindo…`);
+  for (const arrival of pendentes.slice(0, status.autoOpenMaxMessages)) {
     if (!contextValid()) {
       warnContext();
       return;
@@ -438,16 +453,17 @@ async function sweepFolder(manual: boolean): Promise<{ opened: number; skipped: 
     if (coverage.historyMode === 'accessibleHistory') {
       await sweepAllHistory(status, summary);
     } else {
-      // Seleção estrita pelo Escopo temporal: apenas as NÃO LIDAS.
-      const rows = pickSweepRows(
-        adapter
-          .listRows(document)
-          .filter((row): row is HTMLElement => row instanceof HTMLElement)
-          .map((row) => ({ row, unread: adapter.isRowUnread(row) })),
-        coverage.historyMode,
+      // Somente futuras: NÃO caminha pela pasta (era o loop sem pausa).
+      // Apenas e-mails NOVOS — conversas fora do baseline, marcados como
+      // não lidos — são abertos, em passada única e limitada.
+      if (baselineLoadedForFolder !== coverage.folderKey) {
+        await loadBaseline(coverage.folderKey);
+        baselineLoadedForFolder = coverage.folderKey;
+      }
+      console.info(
+        `[OEE] escopo Somente futuras · pasta: ${folder.displayName} · processando apenas chegadas novas (não lidas).`,
       );
-      console.info(`[OEE] varredura de não lidas · pasta: ${folder.displayName} · ${rows.length} linha(s).`);
-      await openRows(rows, status, summary);
+      await detectArrivals({ ...status, folderKey: coverage.folderKey }, { unreadOnly: true });
     }
 
     // Devolve o painel de leitura à mensagem que o usuário estava lendo.

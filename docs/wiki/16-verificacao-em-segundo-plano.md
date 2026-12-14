@@ -113,8 +113,8 @@ regras que a cobrem:
 
 | Escopo temporal da regra cobrindo a pasta | Comportamento |
 | --- | --- |
-| `Histórico acessível` | **Acervo completo**: percorre as linhas visíveis e, ao fim de cada lote, rola a lista até o fim para o Outlook carregar mensagens mais antigas — repete até que nenhuma linha nova apareça (histórico inteiro da pasta). |
-| `Somente futuras` | **Apenas as NÃO LIDAS**: filtra as linhas não lidas (sinal `aria-label` "Não lida"/"unread" + negrito do assunto como fallback). |
+| `Histórico acessível` | **Acervo completo**: percorre as linhas visíveis e, ao fim de cada lote, rola a lista até o fim para o Outlook carregar mensagens mais antigas — repete até que nenhuma linha nova apareça (histórico inteiro da pasta), com teto absoluto de 60 rodadas. |
+| `Somente futuras` | **Apenas e-mails NOVOS**: a pasta NÃO é caminhada. Quando um e-mail novo chega (conversa fora do baseline) e está **marcado como não lido**, ele é aberto e extraído — em passada única e limitada. E-mails antigos apenas entram no baseline, sem extração. |
 
 Se a pasta tiver regras com escopos diferentes, prevalece o mais amplo
 (acervo completo).
@@ -127,8 +127,8 @@ prefere a varredura em massa: a pasta coberta pelas regras é baixada **em
 lote, com os corpos**, em páginas de 50 mensagens — sem abrir nada, sem
 marcar como lida e sem depender de a pasta estar aberta no navegador. O
 escopo temporal vale igual: acervo completo (`Histórico acessível`) ou apenas
-não lidas (`Somente futuras`). Os candidatos entram no mesmo pipeline
-(regras, perfis, deduplicação, auditoria `graph-sweep-completed`).
+os e-mails novos não lidos (`Somente futuras`). Os candidatos entram no mesmo
+pipeline (regras, perfis, deduplicação, auditoria `graph-sweep-completed`).
 
 Sem Graph conectado, ou em falha (sessão expirada, erro de API — auditado
 como `graph-sweep-failed`), a extensão cai automaticamente para a varredura
