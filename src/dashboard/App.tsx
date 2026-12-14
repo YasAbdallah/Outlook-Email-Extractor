@@ -61,6 +61,22 @@ export default function App() {
     return () => media.removeEventListener('change', apply);
   }, [theme]);
 
+  // Atalhos 1-7: navegação direta para as seções (ignora campos de entrada).
+  useEffect(() => {
+    const handler = (event: KeyboardEvent): void => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (target?.isContentEditable) return;
+      const index = Number(event.key) - 1;
+      if (Number.isInteger(index) && index >= 0 && index < navigation.length) {
+        setPage(navigation[index]!.id);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
+
   // Contagens vivas das bandas de navegação: só onde carregam significado.
   const pendingCount = emails.filter((email) => email.status === 'pending').length;
   const errorCount = emails.filter((email) => email.status === 'error').length;

@@ -43,6 +43,7 @@ import {
   Input,
   Label,
   Select,
+  statusLabelKeys,
   StatusBadge,
   Switch,
   Textarea,
@@ -286,11 +287,14 @@ function DiagnosticsCard() {
               assunto: {lastScan.subject ? 'sim' : 'não'} · remetente: {lastScan.sender ? 'sim' : 'não'}
             </p>
             {lastScan.structure ? (
-              <div className="scroll-thin overflow-x-auto rounded-md border bg-muted/50 p-2 font-mono text-[11px] leading-relaxed">
-                <p className="truncate">{t('diagnosticsRow')}: {lastScan.structure.row || '—'}</p>
-                <p className="truncate">{t('diagnosticsBody')}: {lastScan.structure.body || '—'}</p>
-                <p className="truncate">{t('diagnosticsChain')}: {lastScan.structure.detail || '—'}</p>
-              </div>
+              <details className="scroll-thin rounded-md border bg-muted/50 p-2 font-mono text-[11px]">
+                <summary className="cursor-pointer">{t('diagnosticsStructure')}</summary>
+                <div className="mt-1 space-y-0.5 overflow-x-auto">
+                  <p className="truncate">{t('diagnosticsRow')}: {lastScan.structure.row || '—'}</p>
+                  <p className="truncate">{t('diagnosticsBody')}: {lastScan.structure.body || '—'}</p>
+                  <p className="truncate">{t('diagnosticsChain')}: {lastScan.structure.detail || '—'}</p>
+                </div>
+              </details>
             ) : null}
             {lastScan.selectors ? (
               <details className="scroll-thin rounded-md border bg-muted/50 p-2 font-mono text-[11px]">
@@ -411,7 +415,7 @@ export function EmailsPage() {
         <Input className="max-w-xs" placeholder={t('search')} value={search} onChange={(event) => setSearch(event.target.value)} />
         <Select className="w-auto" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as EmailStatus | 'all')}>
           <option value="all">{t('all')}</option>
-          {statusOptions.map((status) => <option key={status} value={status}>{status}</option>)}
+          {statusOptions.map((status) => <option key={status} value={status}>{t(statusLabelKeys[status])}</option>)}
         </Select>
         <Select className="w-auto" value={folderFilter} onChange={(event) => setFolderFilter(event.target.value)}>
           <option value="all">{t('all')} ({t('folder')})</option>

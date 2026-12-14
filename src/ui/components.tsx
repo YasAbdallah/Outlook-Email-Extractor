@@ -6,6 +6,17 @@ import { Check, Minus, X } from 'lucide-react';
 import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import { twMerge } from 'tailwind-merge';
 import type { EmailStatus } from '@/shared/types';
+import type { TranslationKey } from '@/i18n';
+import { useT } from '@/ui/store';
+
+/** Chave de i18n do rótulo de cada status (usada por StatusBadge e filtros). */
+export const statusLabelKeys: Record<EmailStatus, TranslationKey> = {
+  pending: 'statusPending',
+  processing: 'statusProcessing',
+  completed: 'statusCompleted',
+  error: 'statusError',
+  ignored: 'statusIgnored',
+};
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
@@ -143,7 +154,9 @@ export function Checkbox({ checked, indeterminate = false, onChange, ariaLabel }
   );
 }
 
-export function StatusBadge({ status }: { status: EmailStatus }) {  const dots = {
+export function StatusBadge({ status }: { status: EmailStatus }) {
+  const t = useT();
+  const dots = {
     pending: 'bg-amber-500',
     processing: 'bg-sky-500',
     completed: 'bg-emerald-500',
@@ -153,7 +166,7 @@ export function StatusBadge({ status }: { status: EmailStatus }) {  const dots =
   return (
     <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary/50 px-2.5 py-0.5 text-xs font-medium">
       <span className={cn('h-1.5 w-1.5 rounded-full', dots[status])} aria-hidden />
-      {status}
+      {t(statusLabelKeys[status])}
     </span>
   );
 }

@@ -108,10 +108,10 @@ export default function App() {
               <WayCount value={ready ? pending : '—'} className="text-amber-500" />
             </WayBand>
             <WayBand onClick={() => openDashboard()} ariaLabel={t('analyzed')}>
-              <span className="font-medium">{t('analyzed')}</span>
+              <span className="font-medium">{t('completed')}</span>
               <WayCount value={ready ? analyzed : '—'} className="text-emerald-500" />
             </WayBand>
-            <WayBand ariaLabel={t('sweepExtractedCount')}>
+            <WayBand ariaLabel={t('sweepExtractedCount')} className="border-dashed bg-muted/30">
               <span className="font-medium text-muted-foreground">{t('sweepExtractedCount')}</span>
               <WayCount value={ready ? sweepExtracted : '—'} className="text-primary" />
             </WayBand>
