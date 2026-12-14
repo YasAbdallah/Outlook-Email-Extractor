@@ -53,26 +53,32 @@ describe('diff de chegadas (baseline da pasta)', () => {
 });
 
 describe('arrivalIdentity (identidade estável da linha)', () => {
-  it('com id de conversa: id estável e assinatura de texto (pega respostas na thread)', () => {
-    expect(arrivalIdentity('conv-1', 'noc@empresa.com|Assunto', 'hash-t')).toEqual({
+  it('com id de conversa: id imutável e assinatura = remetente|horário (pega respostas na thread)', () => {
+    expect(arrivalIdentity('conv-1', 'noc@empresa.com|10:57')).toEqual({
       id: 'c:conv-1',
-      signature: 't:hash-t',
+      signature: 's:noc@empresa.com|10:57',
     });
   });
 
-  it('sem id de conversa: remetente|assunto como id E assinatura — imune a jitter de texto', () => {
-    expect(arrivalIdentity(null, 'noc@empresa.com|Assunto', 'hash-t')).toEqual({
-      id: 'k:noc@empresa.com|Assunto',
-      signature: 'k:noc@empresa.com|Assunto',
+  it('sem id de conversa: remetente|horário como id E assinatura — imune a jitter de texto', () => {
+    expect(arrivalIdentity(null, 'noc@empresa.com|10:57')).toEqual({
+      id: 'k:noc@empresa.com|10:57',
+      signature: 's:noc@empresa.com|10:57',
     });
+  });
+
+  it('a identidade NÃO muda quando o assunto oscila entre renders (causa do loop)', () => {
+    const primeira = arrivalIdentity(null, 'noc@empresa.com|10:57');
+    expect(arrivalIdentity(null, 'noc@empresa.com|10:57')).toEqual(primeira);
+    expect(primeira?.id).not.toContain('Assunto');
   });
 
   it('linha não identificável fica FORA do baseline (sem chegadas fantasma)', () => {
-    expect(arrivalIdentity(null, null, 'hash-t')).toBeNull();
+    expect(arrivalIdentity(null, null)).toBeNull();
   });
 
   it('id de conversa vence a chave estável quando ambos existem', () => {
-    expect(arrivalIdentity('conv-2', 'noc@empresa.com|Assunto', 'hash-t')?.id).toBe('c:conv-2');
+    expect(arrivalIdentity('conv-2', 'noc@empresa.com|10:57')?.id).toBe('c:conv-2');
   });
 });
 

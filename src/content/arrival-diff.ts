@@ -32,26 +32,27 @@ export interface ArrivalDiffResult<T extends ArrivalRow = ArrivalRow> {
 /**
  * Identidade ESTÁVEL de uma linha para a detecção de chegadas.
  *
- * A identidade nunca pode derivar só do texto da linha: a lista do Outlook
- * é virtualizada (linhas saem e voltam do DOM) e re-renderiza textos
- * voláteis (horários relativos, estado de leitura). Identidade instável
- * gera chegadas fantasma → reabertura em loop, sem pausa.
+ * A identidade nunca pode derivar do texto integral da linha: a lista do
+ * Outlook é virtualizada (linhas saem e voltam do DOM) e re-renderiza
+ * textos voláteis (o span do ASSUNTO renderiza de forma defasada —
+ * "assunto: não" ↔ "sim" no log real). Identidade instável gera chegadas
+ * fantasma → reabertura em loop, sem pausa.
  *
- * - `domId` (data-convid/data-item-id): identidade real do Outlook;
- *   a assinatura pode ser o texto integral (pega respostas na thread).
- * - `stableKey` (remetente|assunto do próprio adapter): id e assinatura
+ * - `domId` (data-convid/data-item-id): identidade real do Outlook — o id
+ *   é imutável e a assinatura detecta a MENSAGEM mais recente da conversa
+ *   (respostas na thread mudam o horário → chegada).
+ * - `stableKey` (remetente|horário do próprio adapter): id e assinatura
  *   idênticos — imunes a jitter de texto (chegada só quando essa
  *   combinação é nova).
- * - Sem nenhum dos dois: a linha não entra no baseline (não identificável
- *   de forma confiável; forçar um id de texto gerava o loop).
+ * - Sem `stableKey`: a linha não entra no baseline (não identificável de
+ *   forma confiável; forçar um id de texto gerava o loop).
  */
 export function arrivalIdentity(
   domId: string | null,
   stableKey: string | null,
-  textHash: string,
 ): ArrivalRow | null {
-  if (domId) return { id: `c:${domId}`, signature: `t:${textHash}` };
-  if (stableKey) return { id: `k:${stableKey}`, signature: `k:${stableKey}` };
+  if (domId) return { id: `c:${domId}`, signature: `s:${stableKey ?? domId}` };
+  if (stableKey) return { id: `k:${stableKey}`, signature: `s:${stableKey}` };
   return null;
 }
 

@@ -547,16 +547,16 @@ function rowId(row: HTMLElement): string {
 /**
  * Identidade ESTÁVEL da linha para chegadas e varredura (ver arrivalIdentity
  * em arrival-diff.ts): id de conversa do DOM quando existe; senão a
- * combinação remetente|assunto lida pelo próprio adapter. Linhas sem
- * identidade confiável devolvem null e ficam FORA do baseline — derivar id
- * do texto puro gerava chegadas fantasma (lista virtualizada + jitter de
+ * combinação remetente|horário lida pelo próprio adapter (o HORÁRIO é
+ * absoluto e estável; o ASSUNTO oscila entre renders no OWA real). Linhas
+ * sem identidade confiável devolvem null e ficam FORA do baseline — derivar
+ * id do texto puro gerava chegadas fantasma (lista virtualizada + jitter de
  * texto) e a varredura reabria mensagens em loop, sem pausa.
  */
 function rowIdentity(row: HTMLElement, folder: { folderKey: string; displayName: string }): { id: string; signature: string } | null {
   return arrivalIdentity(
     row.getAttribute('data-convid') ?? row.getAttribute('data-item-id'),
     adapter.rowStableKey(row, folder),
-    fnv1a(sanitizeDisplayName(row.textContent ?? '')),
   );
 }
 
