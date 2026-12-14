@@ -114,7 +114,7 @@ regras que a cobrem:
 | Escopo temporal da regra cobrindo a pasta | Comportamento |
 | --- | --- |
 | `Histórico acessível` | **Acervo completo**: percorre as linhas visíveis e, ao fim de cada lote, rola a lista até o fim para o Outlook carregar mensagens mais antigas — repete até que nenhuma linha nova apareça (histórico inteiro da pasta), com teto absoluto de 60 rodadas. |
-| `Somente futuras` | **Apenas e-mails NOVOS**: a pasta NÃO é caminhada. Quando um e-mail novo chega (conversa fora do baseline) e está **marcado como não lido**, ele é aberto e extraído — em passada única e limitada. E-mails antigos apenas entram no baseline, sem extração. |
+| `Somente futuras` | **Gatilho = linhas marcadas como NÃO LIDAS**: a pasta NÃO é caminhada e NÃO usa baseline de texto (a assinatura de texto oscilava entre renders e re-chegava as mesmas linhas em loop). Cada linha não lida é aberta **uma vez por sessão**; ao abrir, o Outlook marca como lida e a linha sai do gatilho naturalmente. E-mails já lidos não são abertos. |
 
 Se a pasta tiver regras com escopos diferentes, prevalece o mais amplo
 (acervo completo).

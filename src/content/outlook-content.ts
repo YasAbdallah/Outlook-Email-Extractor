@@ -236,16 +236,26 @@ async function scan(includeRows: boolean): Promise<void> {
       await loadBaseline(baselineFolder);
       baselineLoadedForFolder = baselineFolder;
     }
-    // Escopo aprendido: pastas `Somente futuras` abrem somente chegadas
-    // NÃO LIDAS (o resto entra no baseline sem extração) — a varredura
-    // acontece apenas quando chega e-mail novo. E a chegada automática
-    // vale APENAS para pastas cobertas por regras ativas: abrir uma pasta
-    // qualquer não dispara abertura de mensagens.
+    // O escopo aprendido governa a chegada automática:
+    // - 1ª visita (escopo ainda desconhecido): aguarda o próximo scan (o
+    //   talvezAutoSweep aprende o escopo via SWEEP_CHECK);
+    // - pasta NÃO coberta por regras: NENHUMA mensagem é aberta;
+    // - `Somente futuras`: gatilho = linhas marcadas como não lidas (sem
+    //   baseline de texto);
+    // - `Histórico acessível`: baseline de chegadas, como antes.
     const scope = folderScopeCache.get(baselineFolder);
-    if (scope && !scope.allowed) {
+    if (!scope) {
+      console.info(`[OEE] pasta "${baselineFolder}": escopo ainda não conhecido — chegadas aguardam o próximo scan.`);
+    } else if (!scope.allowed) {
       console.info(`[OEE] pasta "${baselineFolder}" sem regra ativa: chegadas não abrem mensagens aqui.`);
+    } else if (scope.historyMode === 'futureOnly') {
+      await detectArrivals({ ...status, folderKey: baselineFolder }, { unreadOnly: true });
     } else {
-      await detectArrivals({ ...status, folderKey: baselineFolder }, { unreadOnly: scope?.historyMode === 'futureOnly' });
+      if (baselineLoadedForFolder !== baselineFolder) {
+        await loadBaseline(baselineFolder);
+        baselineLoadedForFolder = baselineFolder;
+      }
+      await detectArrivals({ ...status, folderKey: baselineFolder });
     }
     // Motor de varredura automática: toda pasta coberta por regras é varrida
     // (uma vez por sessão) assim que o nome dela fica legível no DOM.
@@ -288,6 +298,12 @@ const knownConversations = new Map<string, string>();
 let arrivalBaselineReady = false;
 let baselineLoadedForFolder: string | null = null;
 let lastSavedBaselineJson = '';
+
+/** Linhas já abertas nesta sessão no modo `Somente futuras` (deduplicação:
+ * o gatilho é "marcada como não lida"; ao abrir, o Outlook marca como lida
+ * e a linha sai do gatilho — o conjunto cobre o intervalo até o Outlook
+ * atualizar o estado visual). */
+const openedUnreadSession = new Set<string>();
 
 /** Cobertura + escopo aprendidos por pasta (SWEEP_CHECK): a chegada
  * automática abre mensagens APENAS em pastas cobertas por regras ativas. */
@@ -340,6 +356,31 @@ async function detectArrivals(
 ): Promise<void> {
   const rows = adapter.listRows(document).filter((row): row is HTMLElement => row instanceof HTMLElement);
   const folder = adapter.getFolderInfo(document, window.location.href);
+
+  // Escopo `Somente futuras`: o gatilho é a LINHA MARCADA COMO NÃO LIDA —
+  // SEM baseline de texto (a assinatura de texto oscilava entre renders —
+  // "assunto: não" ↔ "sim" no log — e re-chegava a mesma linha em loop).
+  // Cada linha não lida é aberta UMA vez por sessão; ao abrir, o Outlook
+  // marca como lida e ela sai do gatilho naturalmente.
+  if (options.unreadOnly) {
+    const pendentes = rows
+      .map((row) => ({ row, id: rowIdentity(row, folder)?.id ?? rowId(row) }))
+      .filter((entry) => adapter.isRowUnread(entry.row) && !openedUnreadSession.has(entry.id));
+    if (pendentes.length === 0) return;
+    console.info(`[OEE] chegada (Somente futuras) · ${pendentes.length} e-mail(s) novo(s) não lido(s). Extraindo…`);
+    for (const entry of pendentes.slice(0, status.autoOpenMaxMessages)) {
+      if (!contextValid()) {
+        warnContext();
+        return;
+      }
+      openedUnreadSession.add(entry.id);
+      openRow(entry.row);
+      await new Promise((resolve) => setTimeout(resolve, status.autoOpenDelayMs));
+      // Detalhe apenas: o corpo chega e é mesclado no registro existente.
+      await scan(false);
+    }
+    return;
+  }
 
   // Identidade ESTÁVEL por linha (ver rowIdentity/arrivalIdentity): id de
   // conversa do DOM quando existe; remetente|assunto quando não; linhas não
@@ -487,15 +528,11 @@ async function sweepFolder(manual: boolean): Promise<{ opened: number; skipped: 
     if (coverage.historyMode === 'accessibleHistory') {
       await sweepAllHistory(status, summary);
     } else {
-      // Somente futuras: NÃO caminha pela pasta (era o loop sem pausa).
-      // Apenas e-mails NOVOS — conversas fora do baseline, marcados como
-      // não lidos — são abertos, em passada única e limitada.
-      if (baselineLoadedForFolder !== coverage.folderKey) {
-        await loadBaseline(coverage.folderKey);
-        baselineLoadedForFolder = coverage.folderKey;
-      }
+      // Somente futuras: gatilho = linhas MARCADAS COMO NÃO LIDAS (sem
+      // baseline de texto — a assinatura oscilava entre renders e
+      // re-chegava linhas em loop). Passada única e limitada por chamada.
       console.info(
-        `[OEE] escopo Somente futuras · pasta: ${folder.displayName} · processando apenas chegadas novas (não lidas).`,
+        `[OEE] escopo Somente futuras · pasta: ${folder.displayName} · processando apenas e-mails novos não lidos.`,
       );
       await detectArrivals({ ...status, folderKey: coverage.folderKey }, { unreadOnly: true });
     }
