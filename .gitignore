@@ -11,4 +11,5 @@ test-results/
 # Tooling de skills/design instalados localmente
 .claude/
 .opencode/
-.impeccable/
+.impeccable/*
+!.impeccable/critique/

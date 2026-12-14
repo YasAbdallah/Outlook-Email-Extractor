@@ -299,12 +299,6 @@ let arrivalBaselineReady = false;
 let baselineLoadedForFolder: string | null = null;
 let lastSavedBaselineJson = '';
 
-/** Linhas já abertas nesta sessão no modo `Somente futuras` (deduplicação:
- * o gatilho é "marcada como não lida"; ao abrir, o Outlook marca como lida
- * e a linha sai do gatilho — o conjunto cobre o intervalo até o Outlook
- * atualizar o estado visual). */
-const openedUnreadSession = new Set<string>();
-
 /** Cobertura + escopo aprendidos por pasta (SWEEP_CHECK): a chegada
  * automática abre mensagens APENAS em pastas cobertas por regras ativas. */
 interface FolderScope {
@@ -356,31 +350,6 @@ async function detectArrivals(
 ): Promise<void> {
   const rows = adapter.listRows(document).filter((row): row is HTMLElement => row instanceof HTMLElement);
   const folder = adapter.getFolderInfo(document, window.location.href);
-
-  // Escopo `Somente futuras`: o gatilho é a LINHA MARCADA COMO NÃO LIDA —
-  // SEM baseline de texto (a assinatura de texto oscilava entre renders —
-  // "assunto: não" ↔ "sim" no log — e re-chegava a mesma linha em loop).
-  // Cada linha não lida é aberta UMA vez por sessão; ao abrir, o Outlook
-  // marca como lida e ela sai do gatilho naturalmente.
-  if (options.unreadOnly) {
-    const pendentes = rows
-      .map((row) => ({ row, id: rowIdentity(row, folder)?.id ?? rowId(row) }))
-      .filter((entry) => adapter.isRowUnread(entry.row) && !openedUnreadSession.has(entry.id));
-    if (pendentes.length === 0) return;
-    console.info(`[OEE] chegada (Somente futuras) · ${pendentes.length} e-mail(s) novo(s) não lido(s). Extraindo…`);
-    for (const entry of pendentes.slice(0, status.autoOpenMaxMessages)) {
-      if (!contextValid()) {
-        warnContext();
-        return;
-      }
-      openedUnreadSession.add(entry.id);
-      openRow(entry.row);
-      await new Promise((resolve) => setTimeout(resolve, status.autoOpenDelayMs));
-      // Detalhe apenas: o corpo chega e é mesclado no registro existente.
-      await scan(false);
-    }
-    return;
-  }
 
   // Identidade ESTÁVEL por linha (ver rowIdentity/arrivalIdentity): id de
   // conversa do DOM quando existe; remetente|assunto quando não; linhas não
