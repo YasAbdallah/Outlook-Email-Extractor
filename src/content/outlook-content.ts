@@ -238,9 +238,15 @@ async function scan(includeRows: boolean): Promise<void> {
     }
     // Escopo aprendido: pastas `Somente futuras` abrem somente chegadas
     // NÃO LIDAS (o resto entra no baseline sem extração) — a varredura
-    // acontece apenas quando chega e-mail novo.
+    // acontece apenas quando chega e-mail novo. E a chegada automática
+    // vale APENAS para pastas cobertas por regras ativas: abrir uma pasta
+    // qualquer não dispara abertura de mensagens.
     const scope = folderScopeCache.get(baselineFolder);
-    await detectArrivals({ ...status, folderKey: baselineFolder }, { unreadOnly: scope === 'futureOnly' });
+    if (scope && !scope.allowed) {
+      console.info(`[OEE] pasta "${baselineFolder}" sem regra ativa: chegadas não abrem mensagens aqui.`);
+    } else {
+      await detectArrivals({ ...status, folderKey: baselineFolder }, { unreadOnly: scope?.historyMode === 'futureOnly' });
+    }
     // Motor de varredura automática: toda pasta coberta por regras é varrida
     // (uma vez por sessão) assim que o nome dela fica legível no DOM.
     void maybeAutoSweep();
@@ -283,9 +289,13 @@ let arrivalBaselineReady = false;
 let baselineLoadedForFolder: string | null = null;
 let lastSavedBaselineJson = '';
 
-/** Escopo aprendido por pasta (SWEEP_CHECK / varredura): pastas `Somente
- * futuras` processam apenas chegadas NÃO LIDAS no scan periódico. */
-const folderScopeCache = new Map<string, 'futureOnly' | 'accessibleHistory'>();
+/** Cobertura + escopo aprendidos por pasta (SWEEP_CHECK): a chegada
+ * automática abre mensagens APENAS em pastas cobertas por regras ativas. */
+interface FolderScope {
+  allowed: boolean;
+  historyMode: 'accessibleHistory' | 'futureOnly';
+}
+const folderScopeCache = new Map<string, FolderScope>();
 
 async function loadBaseline(folderKey: string): Promise<void> {
   knownConversations.clear();
@@ -412,7 +422,7 @@ async function sweepAllowedForCurrentFolder(): Promise<SweepCoverage> {
     const data = await send({ type: 'SWEEP_CHECK', payload: { folderKey: folder.folderKey } });
     const allowed = (data as { allowed?: boolean } | null)?.allowed === true;
     const historyMode = (data as { historyMode?: 'accessibleHistory' | 'futureOnly' } | null)?.historyMode ?? 'futureOnly';
-    folderScopeCache.set(folder.folderKey, historyMode);
+    folderScopeCache.set(folder.folderKey, { allowed, historyMode });
     return { allowed, folderKey: folder.folderKey, historyMode };
   } catch (error) {
     if (error instanceof Error && error.message.includes('invalidado')) warnContext();
