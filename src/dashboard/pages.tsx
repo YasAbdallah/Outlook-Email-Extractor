@@ -4,10 +4,11 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
-  ChevronRight,
   ChevronsUpDown,
+  Clock,
   Download,
   FileUp,
+  Inbox,
   Plus,
   RefreshCw,
   Trash2,
@@ -26,7 +27,6 @@ import {
   type ExportColumn,
 } from '@/export';
 import { effectiveProfileIds } from '@/core/rules/matcher';
-import { WayBand, WayCount } from '@/ui/components';
 import { services } from '@/services';
 import { importConfigFile, serializeConfigBackup } from '@/import';
 import { useT, useUiStore } from '@/ui/store';
@@ -43,7 +43,6 @@ import {
   Input,
   Label,
   Select,
-  statusLabelKeys,
   StatusBadge,
   Switch,
   Textarea,
@@ -116,29 +115,59 @@ export function DashboardPage() {
     return result;
   }, [emails]);
 
-  // Bandas de wayfinding: uma decisão por linha, contagem monumental à direita.
-  const bands = [
-    { key: 'total', label: t('total'), count: counts.total, tone: 'text-primary' },
-    { key: 'pending', label: t('pending'), count: counts.pending, tone: 'text-amber-500' },
-    { key: 'completed', label: t('completed'), count: counts.completed, tone: 'text-emerald-500' },
-    { key: 'errors', label: t('errors'), count: counts.error, tone: 'text-rose-500' },
+  const stats = [
+    { key: 'total', label: t('total'), icon: Inbox, tone: 'text-primary bg-primary/10' },
+    { key: 'pending', label: t('pending'), icon: Clock, tone: 'text-amber-500 bg-amber-500/10' },
+    { key: 'completed', label: t('completed'), icon: CheckCircle2, tone: 'text-emerald-500 bg-emerald-500/10' },
+    { key: 'error', label: t('errors'), icon: AlertTriangle, tone: 'text-rose-500 bg-rose-500/10' },
   ] as const;
+
+  const statusBars: { status: EmailStatus; color: string }[] = [
+    { status: 'pending', color: 'bg-amber-500' },
+    { status: 'processing', color: 'bg-sky-500' },
+    { status: 'completed', color: 'bg-emerald-500' },
+    { status: 'error', color: 'bg-rose-500' },
+    { status: 'ignored', color: 'bg-zinc-500' },
+  ];
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-2">
-        {bands.map((band) => (
-          <WayBand key={band.key} onClick={() => setPage('emails')} ariaLabel={band.label}>
-            <span className="font-medium">{band.label}</span>
-            <span className="flex items-center gap-3">
-              <WayCount value={band.count} className={cn('text-2xl', band.tone)} />
-              <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
-            </span>
-          </WayBand>
+      <DiagnosticsCard />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {stats.map((stat) => (
+          <Card key={stat.key}>
+            <CardContent className="flex items-center gap-4 p-5">
+              <div className={cn('flex h-12 w-12 shrink-0 items-center justify-center rounded-xl', stat.tone)}>
+                <stat.icon className="h-5 w-5" aria-hidden />
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">{stat.label}</p>
+                <p className="text-2xl font-semibold tracking-tight">{counts[stat.key]}</p>
+              </div>
+            </CardContent>
+          </Card>
         ))}
       </div>
 
-      <DiagnosticsCard />
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('status')}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {statusBars.map(({ status, color }) => (
+            <div key={status} className="flex items-center gap-4 text-sm">
+              <span className="w-24 shrink-0 text-muted-foreground">{status}</span>
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-secondary">
+                <div
+                  className={cn('h-2 rounded-full transition-all', color)}
+                  style={{ width: `${counts.total ? (counts[status] / counts.total) * 100 : 0}%` }}
+                />
+              </div>
+              <span className="w-10 text-right tabular-nums text-muted-foreground">{counts[status]}</span>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -287,14 +316,11 @@ function DiagnosticsCard() {
               assunto: {lastScan.subject ? 'sim' : 'não'} · remetente: {lastScan.sender ? 'sim' : 'não'}
             </p>
             {lastScan.structure ? (
-              <details className="scroll-thin rounded-md border bg-muted/50 p-2 font-mono text-[11px]">
-                <summary className="cursor-pointer">{t('diagnosticsStructure')}</summary>
-                <div className="mt-1 space-y-0.5 overflow-x-auto">
-                  <p className="truncate">{t('diagnosticsRow')}: {lastScan.structure.row || '—'}</p>
-                  <p className="truncate">{t('diagnosticsBody')}: {lastScan.structure.body || '—'}</p>
-                  <p className="truncate">{t('diagnosticsChain')}: {lastScan.structure.detail || '—'}</p>
-                </div>
-              </details>
+              <div className="scroll-thin overflow-x-auto rounded-md border bg-muted/50 p-2 font-mono text-[11px] leading-relaxed">
+                <p className="truncate">{t('diagnosticsRow')}: {lastScan.structure.row || '—'}</p>
+                <p className="truncate">{t('diagnosticsBody')}: {lastScan.structure.body || '—'}</p>
+                <p className="truncate">{t('diagnosticsChain')}: {lastScan.structure.detail || '—'}</p>
+              </div>
             ) : null}
             {lastScan.selectors ? (
               <details className="scroll-thin rounded-md border bg-muted/50 p-2 font-mono text-[11px]">
@@ -415,7 +441,7 @@ export function EmailsPage() {
         <Input className="max-w-xs" placeholder={t('search')} value={search} onChange={(event) => setSearch(event.target.value)} />
         <Select className="w-auto" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as EmailStatus | 'all')}>
           <option value="all">{t('all')}</option>
-          {statusOptions.map((status) => <option key={status} value={status}>{t(statusLabelKeys[status])}</option>)}
+          {statusOptions.map((status) => <option key={status} value={status}>{status}</option>)}
         </Select>
         <Select className="w-auto" value={folderFilter} onChange={(event) => setFolderFilter(event.target.value)}>
           <option value="all">{t('all')} ({t('folder')})</option>

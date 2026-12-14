@@ -120,11 +120,6 @@ export const ptBR = {
   event: 'Evento',
   timestamp: 'Data/hora',
   details: 'Detalhes',
-  statusPending: 'Pendente',
-  statusProcessing: 'Processando',
-  statusCompleted: 'Concluído',
-  statusError: 'Erro',
-  statusIgnored: 'Ignorado',
   loading: 'Carregando...',
   noRecords: 'Nenhum registro encontrado.',
   limitationNote:
@@ -151,7 +146,6 @@ export const ptBR = {
   diagnosticsBody: 'Elemento do corpo',
   diagnosticsChain: 'Cadeia até o painel',
   selectorsMatched: 'Seletores que corresponderam',
-  diagnosticsStructure: 'Estrutura do DOM (linha/corpo/cadeia)',
   autoOpen: 'Leitura assistida (abre mensagens)',
   autoOpenHint:
     'Abre cada mensagem da pasta aberta para extrair o corpo. O Outlook marca as mensagens como LIDAS. A aba precisa permanecer aberta.',
@@ -305,11 +299,6 @@ export const en: Record<TranslationKey, string> = {
   event: 'Event',
   timestamp: 'Timestamp',
   details: 'Details',
-  statusPending: 'Pending',
-  statusProcessing: 'Processing',
-  statusCompleted: 'Completed',
-  statusError: 'Error',
-  statusIgnored: 'Ignored',
   loading: 'Loading...',
   noRecords: 'No records found.',
   limitationNote:
@@ -336,7 +325,6 @@ export const en: Record<TranslationKey, string> = {
   diagnosticsBody: 'Body element',
   diagnosticsChain: 'Chain up to pane',
   selectorsMatched: 'Matching selectors',
-  diagnosticsStructure: 'DOM structure (row/body/chain)',
   autoOpen: 'Assisted reading (opens messages)',
   autoOpenHint:
     'Opens each message of the open folder to extract the body. Outlook marks messages as READ. The tab must stay open.',

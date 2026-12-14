@@ -1,0 +1,9 @@
+{
+  "defaultLanguage": "pt-BR",
+  "reviewBasis": "PRODUCT.md",
+  "defaults": {
+    "critique": {
+      "targets": ["popup.html", "dashboard.html"]
+    }
+  }
+}

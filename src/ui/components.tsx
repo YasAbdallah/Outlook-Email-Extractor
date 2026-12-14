@@ -6,17 +6,6 @@ import { Check, Minus, X } from 'lucide-react';
 import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import { twMerge } from 'tailwind-merge';
 import type { EmailStatus } from '@/shared/types';
-import type { TranslationKey } from '@/i18n';
-import { useT } from '@/ui/store';
-
-/** Chave de i18n do rótulo de cada status (usada por StatusBadge e filtros). */
-export const statusLabelKeys: Record<EmailStatus, TranslationKey> = {
-  pending: 'statusPending',
-  processing: 'statusProcessing',
-  completed: 'statusCompleted',
-  error: 'statusError',
-  ignored: 'statusIgnored',
-};
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
@@ -154,9 +143,7 @@ export function Checkbox({ checked, indeterminate = false, onChange, ariaLabel }
   );
 }
 
-export function StatusBadge({ status }: { status: EmailStatus }) {
-  const t = useT();
-  const dots = {
+export function StatusBadge({ status }: { status: EmailStatus }) {  const dots = {
     pending: 'bg-amber-500',
     processing: 'bg-sky-500',
     completed: 'bg-emerald-500',
@@ -166,7 +153,7 @@ export function StatusBadge({ status }: { status: EmailStatus }) {
   return (
     <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary/50 px-2.5 py-0.5 text-xs font-medium">
       <span className={cn('h-1.5 w-1.5 rounded-full', dots[status])} aria-hidden />
-      {t(statusLabelKeys[status])}
+      {status}
     </span>
   );
 }
@@ -215,51 +202,5 @@ export function Dialog({ open, onOpenChange, title, children, trigger, wide }: {
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
-  );
-}
-
-/**
- * Banda de wayfinding: uma decisão por linha, com o estado/contagem à
- * direita e o marcador travado à borda (borda completa + tinte — nunca
- * barra unilateral). Controle padrão da web: button quando há onClick.
- */
-export function WayBand({
-  active = false,
-  onClick,
-  children,
-  className,
-  ariaLabel,
-}: {
-  active?: boolean;
-  onClick?: () => void;
-  children: ReactNode;
-  className?: string;
-  ariaLabel?: string;
-}) {
-  const classes = cn(
-    'flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm transition-colors',
-    active
-      ? 'border-primary/50 bg-primary/10 text-primary'
-      : 'border-border bg-card text-foreground',
-    onClick && !active && 'hover:border-primary/40 hover:bg-secondary',
-    onClick && 'cursor-pointer text-left',
-    className,
-  );
-  if (onClick) {
-    return (
-      <button type="button" onClick={onClick} aria-label={ariaLabel} className={classes}>
-        {children}
-      </button>
-    );
-  }
-  return <div className={classes}>{children}</div>;
-}
-
-/** Contagem monumental (tabular-nums) usada nas bandas de wayfinding. */
-export function WayCount({ value, className }: { value: number | string; className?: string }) {
-  return (
-    <span className={cn('text-xl font-semibold tabular-nums tracking-tight', className)}>
-      {value}
-    </span>
   );
 }

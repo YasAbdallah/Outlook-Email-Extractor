@@ -21,7 +21,7 @@ import {
   RulesPage,
   SettingsPage,
 } from '@/dashboard/pages';
-import { Button, WayBand, WayCount, cn } from '@/ui/components';
+import { Button, cn } from '@/ui/components';
 import { useT, useUiStore, type PageId } from '@/ui/store';
 
 const navigation: { id: PageId; label: TranslationKey; icon: LucideIcon }[] = [
@@ -41,9 +41,6 @@ export default function App() {
   const notice = useUiStore((state) => state.notice);
   const page = useUiStore((state) => state.page);
   const theme = useUiStore((state) => state.settings.theme);
-  const emails = useUiStore((state) => state.emails);
-  const rules = useUiStore((state) => state.rules);
-  const profiles = useUiStore((state) => state.profiles);
   const setPage = useUiStore((state) => state.setPage);
   const clearNotice = useUiStore((state) => state.clearNotice);
 
@@ -61,35 +58,9 @@ export default function App() {
     return () => media.removeEventListener('change', apply);
   }, [theme]);
 
-  // Atalhos 1-7: navegação direta para as seções (ignora campos de entrada).
-  useEffect(() => {
-    const handler = (event: KeyboardEvent): void => {
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
-      const target = event.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-      if (target?.isContentEditable) return;
-      const index = Number(event.key) - 1;
-      if (Number.isInteger(index) && index >= 0 && index < navigation.length) {
-        setPage(navigation[index]!.id);
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, []);
-
-  // Contagens vivas das bandas de navegação: só onde carregam significado.
-  const pendingCount = emails.filter((email) => email.status === 'pending').length;
-  const errorCount = emails.filter((email) => email.status === 'error').length;
-  const countByPage: Partial<Record<PageId, number>> = {
-    emails: emails.length,
-    rules: rules.length,
-    profiles: profiles.length,
-    audit: errorCount,
-  };
-
   return (
     <div className="flex min-h-screen">
-      <aside className="glass sticky top-0 hidden h-screen w-72 shrink-0 flex-col border-r p-4 md:flex">
+      <aside className="glass sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r p-4 md:flex">
         <div className="mb-8 flex items-center gap-3 px-1">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-teal-400 to-emerald-600 shadow-lg shadow-emerald-500/20">
             <Mail className="h-5 w-5 text-white" aria-hidden />
@@ -100,47 +71,34 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1.5">
+        <nav className="flex-1 space-y-1">
+          <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground/70">
+            {t('dashboard')}
+          </p>
           {navigation.map(({ id, label, icon: Icon }) => (
-            <WayBand
+            <button
               key={id}
-              active={page === id}
               onClick={() => setPage(id)}
-              ariaLabel={t(label)}
+              className={cn(
+                'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-all',
+                page === id
+                  ? 'border border-primary/25 bg-primary/10 font-medium text-primary'
+                  : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
+              )}
             >
-              <span className="flex min-w-0 items-center gap-3">
-                <Icon className="h-4 w-4 shrink-0" aria-hidden />
-                <span className="truncate">{t(label)}</span>
-              </span>
-              {countByPage[id] !== undefined ? (
-                <WayCount
-                  value={countByPage[id] ?? 0}
-                  className={cn(page === id ? 'text-primary' : 'text-muted-foreground')}
-                />
-              ) : null}
-            </WayBand>
+              <Icon className="h-4 w-4 shrink-0" aria-hidden />
+              <span className="truncate">{t(label)}</span>
+            </button>
           ))}
         </nav>
 
-        <div className="mt-4 space-y-1.5">
-          {pendingCount > 0 ? (
-            <WayBand
-              active={page === 'emails'}
-              onClick={() => setPage('emails')}
-              ariaLabel={`${t('pending')} · ${pendingCount}`}
-            >
-              <span className="text-xs font-medium uppercase tracking-wider">{t('pending')}</span>
-              <WayCount value={pendingCount} className="text-amber-500" />
-            </WayBand>
-          ) : null}
-          <button
-            onClick={openWiki}
-            className="flex w-full items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:bg-secondary hover:text-foreground"
-          >
-            <BookOpen className="h-4 w-4" aria-hidden />
-            <span className="truncate">{t('openWiki')}</span>
-          </button>
-        </div>
+        <button
+          onClick={openWiki}
+          className="mt-4 flex w-full items-center gap-3 rounded-lg border border-border px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+        >
+          <BookOpen className="h-4 w-4" aria-hidden />
+          <span className="truncate">{t('openWiki')}</span>
+        </button>
       </aside>
 
       <div className="min-w-0 flex-1">
