@@ -1,0 +1,245 @@
+import { create } from 'zustand';
+import { NumeroDuplicadoError } from '@/controle-fust/errors';
+import { ChamadosFustRepository } from '@/controle-fust/repository-chamado';
+import {
+  type ChamadoFustRecord,
+  type ControleFustRecord,
+  type ControleFustStatus,
+  type HistoricoStatusChamadoRecord,
+} from '@/controle-fust/types';
+import { services } from '@/services';
+import type { EmailRecord } from '@/shared/types';
+
+/**
+ * Estado da aba/modal do Controle FUST (Spec §5, §6.1, §10, §12):
+ * - `abrir` é idempotente — duplo clique/re-render/reabertura devolvem o MESMO controle;
+ * - status do controle é manual e salvo direto no use-case (nunca inferido);
+ * - campos do formulário (nº chamado, INEP, escola, uf, município, data, escopo) são
+ *   rascunho editável; dirty exige confirmação antes de descartar;
+ * - número de chamado duplicado vira estado `duplicateNumero` ("chamado já existe — associar?"),
+ *   nunca uma quebra;
+ * - ESCOPO e nº de chamado nascem dos dados extraídos do e-mail (heurística local — o
+ *   use-case é pass-through); nada é gravado no e-mail original.
+ */
+
+/** Rascunho dos campos manuais do formulário (Spec §6.1). */
+export interface ChamadoDraft {
+  numeroChamadoVivo: string;
+  /** Texto de até 8 caracteres, preserva zeros à esquerda ("00012345") — nunca número. */
+  inep: string;
+  escola: string;
+  uf: string;
+  municipio: string;
+  /** yyyy-mm-dd (input type=date). */
+  dataVivo: string;
+  escopo: string;
+}
+
+export interface ControleFustUiState {
+  emailId: string | null;
+  loading: boolean;
+  saving: boolean;
+  controle: ControleFustRecord | null;
+  chamado: ChamadoFustRecord | null;
+  historico: HistoricoStatusChamadoRecord[];
+  draft: ChamadoDraft;
+  dirty: boolean;
+  /** Número duplicado aguardando decisão "associar?" — UI mostra o diálogo de associação. */
+  duplicateNumero: string | null;
+  error: string | null;
+  abrir: (email: EmailRecord) => Promise<void>;
+  fechar: () => void;
+  setDraft: (patch: Partial<ChamadoDraft>) => void;
+  salvarStatus: (status: ControleFustStatus) => Promise<void>;
+  criarChamado: () => Promise<void>;
+  associarDuplicado: () => Promise<void>;
+  associarExistente: () => Promise<void>;
+  /** Fecha o aviso "chamado já existe — associar?" mantendo o rascunho editável. */
+  cancelarDuplicado: () => void;
+}
+
+/** Heurística local: chave de atributo extraído que descreve a falha (ESCOPÔO da spec §6.1). */
+const PADRAO_ESCOPO = /falha|descri|problema|ocorren/i;
+/** Heurística local: chave de atributo extraído que carrega o nº do chamado VIVO. */
+const PADRAO_NUMERO = /chamado|ticket|protocolo/i;
+
+/** Primeiro valor de `attributes` cuja CHAVE casa com o padrão (case-insensitive). */
+export function extrairValorPorChave(email: EmailRecord, padrao: RegExp): string | null {
+  for (const [chave, valor] of Object.entries(email.attributes)) {
+    if (padrao.test(chave) && typeof valor === 'string' && valor.trim()) return valor.trim();
+  }
+  return null;
+}
+
+/** Pré-preenchimento do formulário a partir dos dados extraídos do e-mail (nunca do banco). */
+export function baselineDoEmail(email: EmailRecord): ChamadoDraft {
+  return {
+    numeroChamadoVivo: extrairValorPorChave(email, PADRAO_NUMERO) ?? '',
+    inep: '',
+    escola: '',
+    uf: '',
+    municipio: '',
+    dataVivo: '',
+    escopo: extrairValorPorChave(email, PADRAO_ESCOPO) ?? '',
+  };
+}
+
+const RASCUNHO_VAZIO: ChamadoDraft = baselineDoEmail({ attributes: {} } as EmailRecord);
+
+function mensagemErro(error: unknown): string {
+  return error instanceof Error ? error.message.slice(0, 500) : 'Erro desconhecido';
+}
+
+const repositorioChamados = new ChamadosFustRepository();
+
+export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
+  emailId: null,
+  loading: false,
+  saving: false,
+  controle: null,
+  chamado: null,
+  historico: [],
+  draft: RASCUNHO_VAZIO,
+  dirty: false,
+  duplicateNumero: null,
+  error: null,
+
+  abrir: async (email) => {
+    // Guarda de idempotência percebida pela UI: duplo clique/auto-refresh não re-executa.
+    // A idempotência real (reconexão, outra aba) continua garantida pelo índice único.
+    if (get().emailId === email.id) return;
+    set({
+      emailId: email.id,
+      loading: true,
+      saving: false,
+      controle: null,
+      chamado: null,
+      historico: [],
+      draft: baselineDoEmail(email),
+      dirty: false,
+      duplicateNumero: null,
+      error: null,
+    });
+    try {
+      const { controle } = await services.controleFust.abrir.execute(email);
+      const chamado = controle.chamadoId ? await repositorioChamados.get(controle.chamadoId) : null;
+      const historico = controle.chamadoId ? await repositorioChamados.listarHistorico(controle.chamadoId) : [];
+      set({ controle, chamado, historico, dirty: false, loading: false, error: null });
+    } catch (error) {
+      set({ loading: false, error: mensagemErro(error) });
+    }
+  },
+
+  fechar: () =>
+    set({
+      emailId: null,
+      loading: false,
+      saving: false,
+      controle: null,
+      chamado: null,
+      historico: [],
+      draft: RASCUNHO_VAZIO,
+      dirty: false,
+      duplicateNumero: null,
+      error: null,
+    }),
+
+  setDraft: (patch) => {
+    if (get().controle?.chamadoId) return; // com chamado vinculado o formulário é somente leitura
+    const draft = { ...get().draft, ...patch };
+    set({ draft, dirty: true });
+  },
+
+  salvarStatus: async (status) => {
+    const controle = get().controle;
+    if (!controle || get().saving) return;
+    set({ saving: true, error: null });
+    try {
+      const atualizado = await services.controleFust.atualizarStatus.execute(controle.id, status);
+      set({ controle: atualizado, saving: false });
+    } catch (error) {
+      set({ saving: false, error: mensagemErro(error) });
+    }
+  },
+
+  criarChamado: async () => {
+    const { controle, draft } = get();
+    if (!controle || get().saving) return;
+    const numero = draft.numeroChamadoVivo.trim();
+    if (!numero) {
+      set({ error: 'Informe o número do chamado VIVO.' });
+      return;
+    }
+    set({ saving: true, error: null });
+    try {
+      const chamado = await services.controleFust.criarChamado.execute(controle.id, {
+        numeroChamadoVivo: numero,
+        inep: draft.inep.trim() || null,
+        escola: draft.escola.trim() || null,
+        uf: draft.uf.trim() || null,
+        municipio: draft.municipio.trim() || null,
+        dataVivo: draft.dataVivo ? new Date(`${draft.dataVivo}T00:00:00`).toISOString() : null,
+        escopo: draft.escopo.trim() || null,
+      });
+      const historico = await repositorioChamados.listarHistorico(chamado.id);
+      set({
+        chamado,
+        historico,
+        controle: { ...controle, chamadoId: chamado.id },
+        duplicateNumero: null,
+        dirty: false,
+        saving: false,
+      });
+    } catch (error) {
+      if (error instanceof NumeroDuplicadoError) {
+        // Review Focus 3: duplicado vira decisão de associação, não uma quebra.
+        set({ duplicateNumero: draft.numeroChamadoVivo.trim(), saving: false });
+        return;
+      }
+      set({ saving: false, error: mensagemErro(error) });
+    }
+  },
+
+  associarDuplicado: async () => {
+    const { controle, duplicateNumero } = get();
+    if (!controle || !duplicateNumero || get().saving) return;
+    await associar(controle.id, duplicateNumero, set, get);
+  },
+
+  associarExistente: async () => {
+    const { controle, draft } = get();
+    if (!controle || get().saving) return;
+    const numero = draft.numeroChamadoVivo.trim();
+    if (!numero) {
+      set({ error: 'Informe o número do chamado VIVO.' });
+      return;
+    }
+    await associar(controle.id, numero, set, get);
+  },
+
+  cancelarDuplicado: () => set({ duplicateNumero: null }),
+}));
+
+async function associar(
+  controleId: string,
+  numero: string,
+  set: (partial: Partial<ControleFustUiState>) => void,
+  get: () => ControleFustUiState,
+): Promise<void> {
+  set({ saving: true, error: null });
+  try {
+    const chamado = await services.controleFust.associar.execute(controleId, numero);
+    const historico = await repositorioChamados.listarHistorico(chamado.id);
+    const controle = get().controle;
+    set({
+      chamado,
+      historico,
+      controle: controle ? { ...controle, chamadoId: chamado.id } : controle,
+      duplicateNumero: null,
+      dirty: false,
+      saving: false,
+    });
+  } catch (error) {
+    set({ saving: false, error: mensagemErro(error) });
+  }
+}

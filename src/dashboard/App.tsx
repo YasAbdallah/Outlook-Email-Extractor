@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import {
   BookOpen,
+  ClipboardList,
   Download,
   FileClock,
   LayoutDashboard,
@@ -21,12 +22,14 @@ import {
   RulesPage,
   SettingsPage,
 } from '@/dashboard/pages';
+import { ControleFustPage } from '@/dashboard/pages-controle-fust';
 import { Button, WayBand, WayCount, cn } from '@/ui/components';
 import { useT, useUiStore, type PageId } from '@/ui/store';
 
 const navigation: { id: PageId; label: TranslationKey; icon: LucideIcon }[] = [
   { id: 'dashboard', label: 'dashboard', icon: LayoutDashboard },
   { id: 'emails', label: 'emails', icon: Mail },
+  { id: 'controle-fust', label: 'controleFust', icon: ClipboardList },
   { id: 'rules', label: 'rules', icon: SlidersHorizontal },
   { id: 'profiles', label: 'profiles', icon: UserCog },
   { id: 'audit', label: 'audit', icon: FileClock },
@@ -185,6 +188,7 @@ function renderPage(page: PageId) {
   switch (page) {
     case 'dashboard': return <DashboardPage />;
     case 'emails': return <EmailsPage />;
+    case 'controle-fust': return <ControleFustPage />;
     case 'rules': return <RulesPage />;
     case 'profiles': return <ProfilesPage />;
     case 'audit': return <AuditPage />;
