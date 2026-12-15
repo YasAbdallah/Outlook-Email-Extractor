@@ -507,13 +507,15 @@ export class OutlookAdapter {
 
 /**
  * Sanitiza o nome da pasta vindo da barra lateral:
- * remove contagens ("FUST, 3", "FUST 3 itens") e o estado oculto do Fluent UI
- * ("…FUSTselecionado" / "…selected"), concatenado sem espaço.
+ * remove o estado do Fluent UI — com ou sem separadores/dígitos —
+ * ("…FUST, 3 selecionado", "…FUSTselecionado3não lidas", "…selected"),
+ * contagens ("FUST, 3", "FUST 3 itens") e o estado oculto concatenado.
  */
 function sanitizeFolderName(raw: string): string | null {
   const firstSegment = raw.split('\n')[0].split(',')[0]?.trim() ?? '';
   const cleaned = firstSegment
-    .replace(/\s*(selecionado|selected)\s*$/i, '')
+    .replace(/selecionad[oa]s?\d*/gi, '')
+    .replace(/(?:não lidas|nao lidas)\d*/gi, '')
     .replace(/\s*\d+\s*(itens?|items?)?\s*$/i, '')
     .replace(/\s{2,}/g, ' ')
     .trim();

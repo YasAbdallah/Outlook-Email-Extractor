@@ -35,6 +35,17 @@ describe('adapter do Outlook (fixtures sintéticas)', () => {
     });
   });
 
+  it('limpa estado do Fluent UI colado ao nome da pasta (selecionado + não lidas)', () => {
+    const url = 'https://outlook.cloud.microsoft/mail/id/x';
+    const html = `<div role="tree"><div role="treeitem" aria-selected="true">Projeto vivo FUSTselecionado3não lidas</div></div>`;
+    const document = new JSDOM(html, { url }).window.document;
+    expect(adapter.readFolderName(document)).toBe('Projeto vivo FUST');
+    expect(adapter.getFolderInfo(document, url)).toEqual({
+      folderKey: 'projeto-vivo-fust',
+      displayName: 'Projeto vivo FUST',
+    });
+  });
+
   it('readFolderName devolve o nome do DOM e null sem indicador (sem fallback de URL)', () => {
     const withIndicator = dom('outlook-list.html', 'https://outlook.cloud.microsoft/mail/id/OpacoID123');
     expect(adapter.readFolderName(withIndicator)).toBe('Caixa de entrada');
