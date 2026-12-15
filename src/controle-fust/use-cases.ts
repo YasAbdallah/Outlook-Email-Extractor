@@ -26,8 +26,14 @@ import { createCorrelationId } from '@/shared/utils/id';
 const StatusControleSchema = z.enum(CONTROLE_FUST_STATUSES);
 
 const CriarChamadoInputSchema = z.object({
-  numeroChamadoVivo: z.string().min(1),
-  inep: z.string().nullable().optional(),
+  /** Aparado antes das regras: "   " e " INC-1 " não passam nem violam o índice único. */
+  numeroChamadoVivo: z.string().trim().min(1),
+  /**
+   * Spec §6.1: "texto de 8 caracteres preservando zeros à esquerda" — SEMPRE string
+   * (nunca coerção/numérica, zeros à esquerda são significativos), exatamente 8
+   * caracteres DEPOIS do trim. Nulo/ausente permanece permitido (campo opcional).
+   */
+  inep: z.string().trim().length(8).nullable().optional(),
   escola: z.string().nullable().optional(),
   uf: z.string().nullable().optional(),
   municipio: z.string().nullable().optional(),

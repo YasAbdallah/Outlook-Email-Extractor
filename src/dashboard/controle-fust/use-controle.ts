@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { z } from 'zod';
 import { NumeroDuplicadoError } from '@/controle-fust/errors';
 import { ChamadosFustRepository } from '@/controle-fust/repository-chamado';
 import {
@@ -49,6 +50,8 @@ export interface ControleFustUiState {
   /** Número duplicado aguardando decisão "associar?" — UI mostra o diálogo de associação. */
   duplicateNumero: string | null;
   error: string | null;
+  /** Falha de validação do INEP (Spec §6.1: exatamente 8 caracteres) — erro de campo, não de bloco. */
+  inepError: boolean;
   abrir: (email: EmailRecord) => Promise<void>;
   fechar: () => void;
   setDraft: (patch: Partial<ChamadoDraft>) => void;
@@ -106,6 +109,7 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
   dirty: false,
   duplicateNumero: null,
   error: null,
+  inepError: false,
 
   abrir: async (email) => {
     // Guarda de idempotência percebida pela UI: duplo clique/auto-refresh não re-executa.
@@ -127,6 +131,7 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
       dirty: false,
       duplicateNumero: null,
       error: null,
+      inepError: false,
     });
     try {
       const { controle } = await services.controleFust.abrir.execute(email);
@@ -157,12 +162,15 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
       dirty: false,
       duplicateNumero: null,
       error: null,
+      inepError: false,
     }),
 
   setDraft: (patch) => {
     if (get().controle?.chamadoId) return; // com chamado vinculado o formulário é somente leitura
     const draft = { ...get().draft, ...patch };
-    set({ draft, dirty: true });
+    // Editar o INEP limpa o erro de campo — o usuário está corrigindo o valor rejeitado.
+    const inepError = patch.inep === undefined ? get().inepError : false;
+    set({ draft, dirty: true, inepError });
   },
 
   salvarStatus: async (status) => {
@@ -204,11 +212,18 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
         duplicateNumero: null,
         dirty: false,
         saving: false,
+        inepError: false,
       });
     } catch (error) {
       if (error instanceof NumeroDuplicadoError) {
         // Review Focus 3: duplicado vira decisão de associação, não uma quebra.
         set({ duplicateNumero: draft.numeroChamadoVivo.trim(), saving: false });
+        return;
+      }
+      // Falha do zod no INEP (Spec §6.1: 8 caracteres) é erro de CAMPO — a mensagem
+      // i18n aparece sob o campo em vez de falhar silenciosamente no bloco genérico.
+      if (error instanceof z.ZodError && error.issues.some((issue) => issue.path.includes('inep'))) {
+        set({ saving: false, inepError: true });
         return;
       }
       set({ saving: false, error: mensagemErro(error) });

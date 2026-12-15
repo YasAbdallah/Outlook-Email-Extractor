@@ -198,6 +198,58 @@ describe('CriarChamadoFustUseCase', () => {
     });
   });
 
+  it('INEP fora de 8 caracteres é rejeitado no zod ANTES de qualquer escrita', async () => {
+    const { controle } = await abrir.execute(makeEmail());
+
+    // Spec §6.1: "texto de 8 caracteres preservando zeros à esquerda" — 3 e 9 caracteres violam.
+    await expect(
+      criarChamado.execute(controle.id, { numeroChamadoVivo: 'INC-12345', inep: '123' }),
+    ).rejects.toThrow();
+    await expect(
+      criarChamado.execute(controle.id, { numeroChamadoVivo: 'INC-12345', inep: '000123456' }),
+    ).rejects.toThrow();
+
+    // Nada gravado: nem chamado, nem histórico, nem vínculo, nem auditoria.
+    expect(await contar('chamadosFust')).toBe(0);
+    expect(await contar('historicoStatusChamado')).toBe(0);
+    expect((await controleNoBanco(controle.id)).chamadoId).toBeNull();
+    expect(await eventos('chamado-fust-criado')).toHaveLength(0);
+  });
+
+  it('INEP válido de 8 caracteres com zeros à esquerda continua aceito como texto', async () => {
+    const { controle } = await abrir.execute(makeEmail());
+
+    const chamado = await criarChamado.execute(controle.id, {
+      numeroChamadoVivo: 'INC-99999',
+      inep: '00012345',
+    });
+
+    expect(chamado.inep).toBe('00012345'); // texto, zeros à esquerda preservados
+    expect(await contar('chamadosFust')).toBe(1);
+  });
+
+  it('INEP com espaços nas bordas é aparado antes da checagem de 8 caracteres', async () => {
+    const { controle } = await abrir.execute(makeEmail());
+
+    const chamado = await criarChamado.execute(controle.id, {
+      numeroChamadoVivo: 'INC-88888',
+      inep: ' 00012345 ',
+    });
+
+    expect(chamado.inep).toBe('00012345');
+  });
+
+  it('numeroChamadoVivo só de espaços é rejeitado e nada se altera', async () => {
+    const { controle } = await abrir.execute(makeEmail());
+
+    await expect(criarChamado.execute(controle.id, { numeroChamadoVivo: '   ' })).rejects.toThrow();
+
+    expect(await contar('chamadosFust')).toBe(0);
+    expect(await contar('historicoStatusChamado')).toBe(0);
+    expect((await controleNoBanco(controle.id)).chamadoId).toBeNull();
+    expect(await eventos('chamado-fust-criado')).toHaveLength(0);
+  });
+
   it('numeroChamadoVivo duplicado propaga NumeroDuplicadoError e nada se altera', async () => {
     const primeiro = await abrir.execute(makeEmail());
     await criarChamado.execute(primeiro.controle.id, { numeroChamadoVivo: 'INC-12345' });

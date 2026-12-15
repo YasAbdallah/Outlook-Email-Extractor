@@ -57,6 +57,7 @@ export function ControleFustModal({ email, onClose }: { email: EmailRecord; onCl
   const saving = useControleFustStore((state) => state.saving);
   const duplicateNumero = useControleFustStore((state) => state.duplicateNumero);
   const error = useControleFustStore((state) => state.error);
+  const inepError = useControleFustStore((state) => state.inepError);
   const fechar = useControleFustStore((state) => state.fechar);
   const setDraft = useControleFustStore((state) => state.setDraft);
   const salvarStatus = useControleFustStore((state) => state.salvarStatus);
@@ -122,8 +123,16 @@ export function ControleFustModal({ email, onClose }: { email: EmailRecord; onCl
                       maxLength={8}
                       inputMode="text"
                       placeholder="00012345"
+                      aria-invalid={inepError || undefined}
                       onChange={(event) => setDraft({ inep: event.target.value })}
                     />
+                    {/* Spec §6.1: INEP é TEXTO de 8 caracteres — zeros à esquerda são significativos. */}
+                    <p className="text-xs text-muted-foreground">{t('inepHint')}</p>
+                    {inepError ? (
+                      <p className="text-xs text-rose-600 dark:text-rose-300" role="alert">
+                        {t('inepError')}
+                      </p>
+                    ) : null}
                   </Field>
                   {draft.inep.trim() ? (
                     <>
