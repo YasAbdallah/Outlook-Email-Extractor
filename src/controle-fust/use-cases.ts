@@ -54,14 +54,17 @@ export class AbrirControleFustUseCase {
     correlationId = createCorrelationId(),
   ): Promise<{ controle: ControleFustRecord; created: boolean }> {
     const { controle, created } = await this.controles.abrirPorEmail(email);
-    await this.audit.record({
-      emailId: email.id,
-      entityType: 'email',
-      entityId: email.id,
-      eventType: 'controle-fust-aberto',
-      details: { created, controleId: controle.id, statusCodigo: controle.statusCodigo },
-      correlationId,
-    });
+    // Reabrir não é mudança real — duplo clique/auto-refresh/reconexão não geram ruído de auditoria.
+    if (created) {
+      await this.audit.record({
+        emailId: email.id,
+        entityType: 'email',
+        entityId: email.id,
+        eventType: 'controle-fust-aberto',
+        details: { created, controleId: controle.id, statusCodigo: controle.statusCodigo },
+        correlationId,
+      });
+    }
     return { controle, created };
   }
 }

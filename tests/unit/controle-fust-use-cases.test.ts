@@ -80,10 +80,15 @@ describe('AbrirControleFustUseCase', () => {
     const email = makeEmail();
 
     const primeira = await abrir.execute(email);
+    expect(await eventos('controle-fust-aberto')).toHaveLength(1);
+
     const segunda = await abrir.execute(email);
 
     expect(segunda.created).toBe(false);
     expect(segunda.controle.id).toBe(primeira.controle.id);
+    // Reabrir não é mudança real — nenhum evento novo de auditoria.
+    expect(await eventos('controle-fust-aberto')).toHaveLength(1);
+    expect(await eventos()).toHaveLength(1);
     expect(await contar('controlesFust')).toBe(1);
     expect(await contar('chamadosFust')).toBe(0);
     expect(await contar('historicoStatusChamado')).toBe(0);
