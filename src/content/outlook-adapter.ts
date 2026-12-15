@@ -285,18 +285,21 @@ export class OutlookAdapter {
     folder: FolderInfo,
     body: string | null,
     detectedAt: string,
-  ): DetectedEmailCandidate {
-    let senderText = this.readField(row, this.selectors.sender) ?? this.readSenderFromAttributes(row);
+  ): DetectedEmailCandidate {    let senderText = this.readField(row, this.selectors.sender) ?? this.readSenderFromAttributes(row);
     let subject = this.readField(row, this.selectors.subject);
     let sentAt = this.readDate(row, this.selectors.sentAt);
     const recipientsText = this.readField(row, this.selectors.recipients);
     const attributes = this.readAttributes(row);
 
     // Linhas do OWA costumam resumir tudo no aria-label: "Nome, Assunto, data".
-    if (!senderText && !subject) {
+    // O assunto faltando é grave: colapsa linhas do mesmo remetente numa
+    // identidade só (detecção de chegada e candidatos degeneram). Parse do
+    // label SEMPRE que o assunto não veio dos seletores — não apenas quando
+    // remetente e assunto faltam juntos.
+    if (!subject) {
       const parsed = parseRowLabel(this.reader.attribute(row, 'aria-label'));
-      senderText = parsed.sender;
-      subject = parsed.subject;
+      subject = parsed.subject ?? subject;
+      if (!senderText) senderText = parsed.sender;
       if (!sentAt) sentAt = parsed.sentAt;
     }
 
@@ -317,6 +320,21 @@ export class OutlookAdapter {
       detectedAt,
       attributes,
     });
+  }
+
+  /**
+   * Chave estável da linha (remetente|horário) para identidade de chegadas.
+   * O HORÁRIO é absoluto e estável entre renders; o ASSUNTO oscila no OWA
+   * real (o span do assunto renderiza de forma defasada) — usá-lo na chave
+   * fazia a identidade da mesma mensagem mudar a cada render (chegadas
+   * fantasma em loop) e colapsava linhas do mesmo remetente quando o
+   * assunto faltava. `null` quando a linha não expõe remetente nem
+   * horário.
+   */
+  rowStableKey(row: Element, folder: FolderInfo): string | null {
+    const detail = this.readRow(row, folder, null, new Date().toISOString());
+    const key = `${detail.sender.address ?? detail.sender.name ?? ''}|${detail.sentAt ?? ''}`;
+    return key === '|' ? null : key;
   }
 
   private readOpenedMessage(

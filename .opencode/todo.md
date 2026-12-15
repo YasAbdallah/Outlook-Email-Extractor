@@ -1,18 +1,16 @@
-# Missão: finalizar rollback b7f8b9a + diagnosticar "Nenhuma aba recebeu a varredura"
+# Missão: aplicar o plano verificacao-completa-sistema.md
 
-Objetivo: concluir o rollback interrompido (staged sem commit, lint quebrado,
-dist dessincronizado) e diagnosticar a mensagem do botão de varredura.
+Objetivo: executar as pendências do plano (B1 loop de chegadas, B2 nome de
+pasta, B3 escopo/cobertura, UX U1-U5) — o estado-alvo verificado é o commit
+`f09ac29` (todas as correções aplicadas e testadas naquela época). O
+IndexedDB não é tocado (navegador).
 
 ## Tarefas
 
-- [x] Diagnóstico: (1) o rollback anterior ficou staged sem commit — o
-  `dist/` carregado é de OUTRO estado (8f277bc) → mistura incoerente;
-  (2) no estado b7f8b9a o botão exige `monitoringEnabled` (gate antes do
-  envio) — Monitoramento pausado = mensagem exata do usuário; (3) o lint
-  do estado revertido falha por faltar os ignores de tooling.
-- [ ] Corrigir `eslint.config.js` (ignores de tooling) + `.gitignore`.
-- [ ] `npm run check` + Playwright verdes no estado b7f8b9a.
-- [ ] Commit + push do rollback completo.
-- [ ] `npm run build` explícito para dist coerente com o código.
-- [ ] (Handoff) Recarregar extensão + Monitoramento ativo + retestar o
-  botão; se persistir, logs `[OEE]` do service worker.
+- [ ] Restaurar `src`, `tests`, `docs`, `eslint.config.js`, `.gitignore`
+  do commit `f09ac29` (estado final de todas as correções).
+- [ ] Verificar: `npm run check` (esperado ~130 testes) + Playwright (4/4).
+- [ ] Commit + push do estado restaurado.
+- [ ] (Handoff) Recarregar a extensão e validar os cenários: chegada de
+  e-mail novo dispara; sem loop; pastas não mapeadas intocadas; UX
+  refinada.

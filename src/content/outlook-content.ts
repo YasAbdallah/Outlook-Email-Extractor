@@ -1,5 +1,6 @@
 import { OutlookDomObserver } from '@/content/dom-observer';
 import { browserDomReader, OutlookAdapter } from '@/content/outlook-adapter';
+import { arrivalIdentity, diffArrivals, isLegacyBaseline } from '@/content/arrival-diff';
 import { RuntimeRequestSchema, RuntimeResponseSchema } from '@/shared/schemas';
 import type { DetectedCandidatesPayload, FolderState, RuntimeRequest } from '@/shared/types';
 import { createCorrelationId } from '@/shared/utils/id';
@@ -224,12 +225,38 @@ async function scan(includeRows: boolean): Promise<void> {
     // Baseline persistido: carrega na 1ª varredura de cada pasta (sobrevive ao
     // desligamento) e salva após cada delta. Chave pelo nome REAL da pasta
     // (DOM) quando legível — nunca pela síntese de URL.
-    const baselineFolder = adapter.readFolderName(document) ?? folder.folderKey;
+    // A chave do baseline é SEMPRE o nome real da pasta (DOM). Fallback de
+    // URL/padrão aqui fazia a chave oscilar entre re-renders (indicador
+    // transitoriamente ausente) → troca de baseline → todas as conversas
+    // "desconhecidas" → chegadas fantasma → varredura em loop. Sem nome
+    // legível, a passada de chegadas é adiada para o próximo scan.
+    const baselineFolder = adapter.readFolderName(document);
+    if (!baselineFolder) return;
     if (baselineLoadedForFolder !== baselineFolder) {
       await loadBaseline(baselineFolder);
       baselineLoadedForFolder = baselineFolder;
     }
-    await detectArrivals({ ...status, folderKey: baselineFolder });
+    // O escopo aprendido governa a chegada automática:
+    // - 1ª visita (escopo ainda desconhecido): aguarda o próximo scan (o
+    //   talvezAutoSweep aprende o escopo via SWEEP_CHECK);
+    // - pasta NÃO coberta por regras: NENHUMA mensagem é aberta;
+    // - `Somente futuras`: gatilho = linhas marcadas como não lidas (sem
+    //   baseline de texto);
+    // - `Histórico acessível`: baseline de chegadas, como antes.
+    const scope = folderScopeCache.get(baselineFolder);
+    if (!scope) {
+      console.info(`[OEE] pasta "${baselineFolder}": escopo ainda não conhecido — chegadas aguardam o próximo scan.`);
+    } else if (!scope.allowed) {
+      console.info(`[OEE] pasta "${baselineFolder}" sem regra ativa: chegadas não abrem mensagens aqui.`);
+    } else if (scope.historyMode === 'futureOnly') {
+      await detectArrivals({ ...status, folderKey: baselineFolder }, { unreadOnly: true });
+    } else {
+      if (baselineLoadedForFolder !== baselineFolder) {
+        await loadBaseline(baselineFolder);
+        baselineLoadedForFolder = baselineFolder;
+      }
+      await detectArrivals({ ...status, folderKey: baselineFolder });
+    }
     // Motor de varredura automática: toda pasta coberta por regras é varrida
     // (uma vez por sessão) assim que o nome dela fica legível no DOM.
     void maybeAutoSweep();
@@ -250,7 +277,14 @@ async function maybeAutoSweep(): Promise<void> {
     console.info(`[OEE] pasta "${name}" não coberta por regras ativas: varredura automática ignorada.`);
     return;
   }
-  console.info('[OEE] pasta coberta pelas regras: varredura automática (Leitura assistida).');
+  if (coverage.historyMode === 'futureOnly') {
+    // Somente futuras: novos e-mails são processados por CHEGADA (a cada
+    // varredura periódica). Caminhar pela pasta abrindo não lidas era o
+    // loop sem pausa relatado pelo usuário.
+    console.info('[OEE] escopo Somente futuras: chegadas processadas automaticamente; varredura completa desnecessária.');
+    return;
+  }
+  console.info('[OEE] pasta coberta (Histórico acessível): varredura automática do acervo.');
   await sweepFolder(false);
 }
 
@@ -265,6 +299,14 @@ let arrivalBaselineReady = false;
 let baselineLoadedForFolder: string | null = null;
 let lastSavedBaselineJson = '';
 
+/** Cobertura + escopo aprendidos por pasta (SWEEP_CHECK): a chegada
+ * automática abre mensagens APENAS em pastas cobertas por regras ativas. */
+interface FolderScope {
+  allowed: boolean;
+  historyMode: 'accessibleHistory' | 'futureOnly';
+}
+const folderScopeCache = new Map<string, FolderScope>();
+
 async function loadBaseline(folderKey: string): Promise<void> {
   knownConversations.clear();
   arrivalBaselineReady = false;
@@ -272,6 +314,15 @@ async function loadBaseline(folderKey: string): Promise<void> {
   try {
     const data = await send({ type: 'GET_FOLDER_BASELINE', payload: { folderKey } });
     const persisted = (data as { baseline?: Record<string, string> } | null)?.baseline ?? {};
+    if (isLegacyBaseline(persisted)) {
+      // Baseline LEGADO (formatos anteriores ao c:/k:): não casa com as
+      // identidades atuais — tratá-lo como válido fazia TODA a caixa parecer
+      // "nova" na primeira execução, com abertura em massa ciclo após ciclo
+      // (o loop sem pausa). Descartado: a população regrava no formato
+      // atual SEM abrir mensagens.
+      console.info('[OEE] baseline em formato legado descartado: repopulando sem abrir mensagens.');
+      return;
+    }
     for (const [key, signature] of Object.entries(persisted)) knownConversations.set(key, signature);
     // Com baseline persistido, chegadas do período desligado são detectadas já no 1º scan.
     arrivalBaselineReady = Object.keys(persisted).length > 0;
@@ -293,40 +344,46 @@ async function saveBaseline(folderKey: string): Promise<void> {
   }
 }
 
-async function detectArrivals(status: StatusData): Promise<void> {
+async function detectArrivals(
+  status: StatusData,
+  options: { unreadOnly?: boolean } = {},
+): Promise<void> {
   const rows = adapter.listRows(document).filter((row): row is HTMLElement => row instanceof HTMLElement);
-  const arrivals: HTMLElement[] = [];
-  const currentIds = new Set<string>();
+  const folder = adapter.getFolderInfo(document, window.location.href);
 
-  for (const row of rows) {
-    const conversationId = row.getAttribute('data-convid') ?? row.getAttribute('data-item-id');
-    if (!conversationId) continue;
-    currentIds.add(conversationId);
-    const signature = fnv1a(sanitizeDisplayName(row.textContent ?? ''));
-    const known = knownConversations.get(conversationId);
-    if (known === undefined) {
-      // Chegada: conversa não existia no baseline (persistido) desta pasta.
-      if (arrivalBaselineReady) arrivals.push(row);
-    } else if (known !== signature) {
-      arrivals.push(row);
-    }
-    knownConversations.set(conversationId, signature);
-  }
-
-  // Poda: remove do baseline conversas que saíram da lista visível.
-  for (const key of [...knownConversations.keys()]) {
-    if (!currentIds.has(key)) knownConversations.delete(key);
-  }
+  // Identidade ESTÁVEL por linha (ver rowIdentity/arrivalIdentity): id de
+  // conversa do DOM quando existe; remetente|assunto quando não; linhas não
+  // identificáveis ficam FORA do baseline — forçar um id derivado do texto
+  // gerava chegadas fantasma (lista virtualizada + jitter de texto) e a
+  // varredura reabria mensagens em loop, sem pausa.
+  const diff = diffArrivals(
+    rows.flatMap((row) => {
+      const identity = rowIdentity(row, folder);
+      if (!identity) return [];
+      return [{ ...identity, element: row }];
+    }),
+    knownConversations,
+    arrivalBaselineReady,
+  );
+  knownConversations.clear();
+  for (const [key, signature] of diff.known) knownConversations.set(key, signature);
+  arrivalBaselineReady = diff.ready;
   await saveBaseline(status.folderKey ?? '');
 
-  if (arrivals.length === 0) return;
-  console.info(`[OEE] chegada detectada · ${arrivals.length} nova(s) linha(s) na pasta. Extraindo…`);
-  for (const row of arrivals.slice(0, status.autoOpenMaxMessages)) {
+  if (diff.arrivals.length === 0) return;
+  // Escopo `Somente futuras`: só e-mails NOVOS marcados como não lidos são
+  // abertos (as demais linhas apenas entram no baseline, sem extração).
+  const pendentes = options.unreadOnly
+    ? diff.arrivals.filter((arrival) => adapter.isRowUnread(arrival.element))
+    : diff.arrivals;
+  if (pendentes.length === 0) return;
+  console.info(`[OEE] chegada detectada · ${pendentes.length} nova(s) linha(s) na pasta. Extraindo…`);
+  for (const arrival of pendentes.slice(0, status.autoOpenMaxMessages)) {
     if (!contextValid()) {
       warnContext();
       return;
     }
-    openRow(row);
+    openRow(arrival.element);
     await new Promise((resolve) => setTimeout(resolve, status.autoOpenDelayMs));
     // Detalhe apenas: o corpo chega e é mesclado no registro existente.
     await scan(false);
@@ -375,6 +432,7 @@ async function sweepAllowedForCurrentFolder(): Promise<SweepCoverage> {
     const data = await send({ type: 'SWEEP_CHECK', payload: { folderKey: folder.folderKey } });
     const allowed = (data as { allowed?: boolean } | null)?.allowed === true;
     const historyMode = (data as { historyMode?: 'accessibleHistory' | 'futureOnly' } | null)?.historyMode ?? 'futureOnly';
+    folderScopeCache.set(folder.folderKey, { allowed, historyMode });
     return { allowed, folderKey: folder.folderKey, historyMode };
   } catch (error) {
     if (error instanceof Error && error.message.includes('invalidado')) warnContext();
@@ -439,11 +497,13 @@ async function sweepFolder(manual: boolean): Promise<{ opened: number; skipped: 
     if (coverage.historyMode === 'accessibleHistory') {
       await sweepAllHistory(status, summary);
     } else {
-      const rows = adapter
-        .listRows(document)
-        .filter((row): row is HTMLElement => row instanceof HTMLElement && adapter.isRowUnread(row));
-      console.info(`[OEE] varredura de não lidas · pasta: ${folder.displayName} · ${rows.length} linha(s).`);
-      await openRows(rows, status, summary);
+      // Somente futuras: gatilho = linhas MARCADAS COMO NÃO LIDAS (sem
+      // baseline de texto — a assinatura oscilava entre renders e
+      // re-chegava linhas em loop). Passada única e limitada por chamada.
+      console.info(
+        `[OEE] escopo Somente futuras · pasta: ${folder.displayName} · processando apenas e-mails novos não lidos.`,
+      );
+      await detectArrivals({ ...status, folderKey: coverage.folderKey }, { unreadOnly: true });
     }
 
     // Devolve o painel de leitura à mensagem que o usuário estava lendo.
@@ -481,6 +541,22 @@ function rowId(row: HTMLElement): string {
     row.getAttribute('data-convid') ??
     row.getAttribute('data-item-id') ??
     fnv1a(sanitizeDisplayName(row.textContent ?? ''))
+  );
+}
+
+/**
+ * Identidade ESTÁVEL da linha para chegadas e varredura (ver arrivalIdentity
+ * em arrival-diff.ts): id de conversa do DOM quando existe; senão a
+ * combinação remetente|horário lida pelo próprio adapter (o HORÁRIO é
+ * absoluto e estável; o ASSUNTO oscila entre renders no OWA real). Linhas
+ * sem identidade confiável devolvem null e ficam FORA do baseline — derivar
+ * id do texto puro gerava chegadas fantasma (lista virtualizada + jitter de
+ * texto) e a varredura reabria mensagens em loop, sem pausa.
+ */
+function rowIdentity(row: HTMLElement, folder: { folderKey: string; displayName: string }): { id: string; signature: string } | null {
+  return arrivalIdentity(
+    row.getAttribute('data-convid') ?? row.getAttribute('data-item-id'),
+    adapter.rowStableKey(row, folder),
   );
 }
 
@@ -549,27 +625,44 @@ function listScrollContainer(): HTMLElement | null {
   return null;
 }
 
+/** Teto absoluto de rodadas do acervo completo: rede de segurança contra
+ * loops (mesmo com re-renderizações imprevisíveis do Outlook). */
+const SWEEP_HISTORY_MAX_ROUNDS = 60;
+
 /**
  * Acervo completo: abre as linhas visíveis e, ao terminar cada lote,
  * rola a lista para o fim para o Outlook carregar mensagens mais antigas;
- * repete até que NENHUMA linha nova apareça em rodadas seguidas.
+ * repete até que NENHUMA linha nova apareça em rodadas seguidas. O
+ * acompanhamento usa identidade ESTÁVEL (ver rowIdentity): ids derivados
+ * do texto re-processavam linhas a cada re-render e impediam a
+ * convergência.
  */
 async function sweepAllHistory(status: StatusData, summary: { opened: number; skipped: number }): Promise<void> {
   const seen = new Set<string>();
+  const folder = adapter.getFolderInfo(document, window.location.href);
   let idleRounds = 0;
-  while (contextValid() && idleRounds < 4) {
+  let rounds = 0;
+  while (contextValid() && idleRounds < 4 && rounds < SWEEP_HISTORY_MAX_ROUNDS) {
+    rounds += 1;
     if (sweepCancelRequested) {
       console.info('[OEE] varredura interrompida pelo usuário.');
       return;
     }
-    const rows = adapter
+    // Acervo completo: TODAS as linhas carregadas (sem filtro de não lidas),
+    // com identidade ESTÁVEL — ids derivados do texto re-processavam linhas
+    // a cada re-render da lista virtualizada e impediam a convergência.
+    const entries = adapter
       .listRows(document)
       .filter((row): row is HTMLElement => row instanceof HTMLElement)
-      .filter((row) => !seen.has(rowId(row)));
-    for (const row of rows) seen.add(rowId(row));
-    if (rows.length > 0) {
+      .map((row) => {
+        const identity = rowIdentity(row, folder);
+        return { row, id: identity?.id ?? rowId(row) };
+      })
+      .filter((entry) => !seen.has(entry.id));
+    for (const entry of entries) seen.add(entry.id);
+    if (entries.length > 0) {
       idleRounds = 0;
-      await openRows(rows, status, summary);
+      await openRows(entries.map((entry) => entry.row), status, summary);
     }
     if (!contextValid()) return;
     // Carrega mais histórico: rola a lista até o fim.

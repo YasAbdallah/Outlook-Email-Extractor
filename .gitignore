@@ -1,3 +1,5 @@
+# Gitignore do projeto
+
 node_modules/
 dist/
 coverage/
@@ -5,3 +7,9 @@ playwright-report/
 test-results/
 *.local
 .DS_Store
+
+# Tooling de skills/design instalados localmente
+.claude/
+.opencode/
+.impeccable/*
+!.impeccable/critique/
