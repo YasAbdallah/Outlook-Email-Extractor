@@ -304,10 +304,20 @@ export const RuntimeRequestSchema = z.discriminatedUnion('type', [
       correlationId: z.string(),
     }),
   }),
-  z.object({ type: z.literal('GET_FOLDER_BASELINE'), payload: z.object({ folderKey: z.string() }) }),
+  z.object({ type: z.literal('GET_FOLDER_BASELINE'), payload: z.object({ folderKey: z.string(), legacyFolderKey: z.string().optional() }) }),
   z.object({
     type: z.literal('SAVE_FOLDER_BASELINE'),
     payload: z.object({ folderKey: z.string(), baseline: z.record(z.string(), z.string().max(80)) }),
+  }),
+  z.object({
+    type: z.literal('ARRIVAL_STATE'),
+    payload: z.object({
+      identityKey: z.string().min(1),
+      folderKey: z.string().min(1),
+      state: z.enum(['queued', 'processing', 'completed', 'failed', 'ignored']),
+      attempts: z.number().int().min(1).optional(),
+      errorMessage: z.string().max(300).nullable().optional(),
+    }),
   }),
   z.object({ type: z.literal('GET_STATUS') }),
   z.object({ type: z.literal('RESCAN_REQUEST'), payload: z.object({ correlationId: z.string() }) }),

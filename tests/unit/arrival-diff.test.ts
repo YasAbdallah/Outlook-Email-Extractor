@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { arrivalIdentity, diffArrivals, isLegacyBaseline } from '@/content/arrival-diff';
+import {
+  REOPEN_COOLDOWN_MS,
+  arrivalIdentity,
+  diffArrivals,
+  isLegacyBaseline,
+  reopenAllowed,
+} from '@/content/arrival-diff';
 
 function row(id: string, signature: string, element = `el-${id}`) {
   return { id, signature, element };
@@ -38,11 +44,15 @@ describe('diff de chegadas (baseline da pasta)', () => {
     expect(segundo.arrivals).toEqual([]);
   });
 
-  it('poda conversas que saíram da lista visível', () => {
+  it('sem poda: linha que sai da lista virtualizada e volta NÃO re-chega (nada é reaberto)', () => {
     const known = new Map<string, string>([['antiga', 'h-antiga']]);
     diffArrivals([row('nova', 'h-nova')], known, true);
-    expect(known.has('antiga')).toBe(false);
+    // O baseline ACUMULA: a linha 'antiga' permanece conhecida mesmo fora da
+    // lista visível — a poda antiga re-chegava linhas virtualizadas (loop).
+    expect(known.has('antiga')).toBe(true);
     expect(known.has('nova')).toBe(true);
+    const volta = diffArrivals([row('nova', 'h-nova'), row('antiga', 'h-antiga')], known, true);
+    expect(volta.arrivals).toEqual([]);
   });
 
   it('preserva os elementos anexados às linhas de chegada (para reabrir)', () => {
@@ -93,5 +103,23 @@ describe('isLegacyBaseline (migração de formato)', () => {
 
   it('baseline vazio não é legado', () => {
     expect(isLegacyBaseline({})).toBe(false);
+  });
+});
+
+describe('reopenAllowed (cooldown de reabertura POR identidade)', () => {
+  it('identidade nunca aberta é sempre reaberta (cooldown não bloqueia chegada nova)', () => {
+    expect(reopenAllowed(undefined, 0)).toBe(true);
+  });
+
+  it('mesma identidade DENTRO da janela não é reaberta (mata o loop de reabertura)', () => {
+    expect(reopenAllowed(1_000, 1_000 + REOPEN_COOLDOWN_MS - 1)).toBe(false);
+  });
+
+  it('no instante exato do fim da janela a reabertura volta a ser permitida', () => {
+    expect(reopenAllowed(1_000, 1_000 + REOPEN_COOLDOWN_MS)).toBe(true);
+  });
+
+  it('resposta legítima da MESMA identidade minutos depois não é bloqueada', () => {
+    expect(reopenAllowed(1_000, 1_000 + REOPEN_COOLDOWN_MS + 60_000)).toBe(true);
   });
 });

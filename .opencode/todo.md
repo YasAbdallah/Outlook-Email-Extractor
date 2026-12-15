@@ -1,16 +1,17 @@
-# Missão: aplicar o plano verificacao-completa-sistema.md
+# Missão: loop infinito de volta + extração parcial
 
-Objetivo: executar as pendências do plano (B1 loop de chegadas, B2 nome de
-pasta, B3 escopo/cobertura, UX U1-U5) — o estado-alvo verificado é o commit
-`f09ac29` (todas as correções aplicadas e testadas naquela época). O
-IndexedDB não é tocado (navegador).
+Objetivo: a varredura funciona mas NÃO PARA (loop infinito, impossibilitando
+navegação/leitura manual) e alguns e-mails não são extraídos. Localizar o
+mecanismo exato no estado atual do código, corrigir e verificar.
 
 ## Tarefas
 
-- [ ] Restaurar `src`, `tests`, `docs`, `eslint.config.js`, `.gitignore`
-  do commit `f09ac29` (estado final de todas as correções).
-- [ ] Verificar: `npm run check` (esperado ~130 testes) + Playwright (4/4).
-- [ ] Commit + push do estado restaurado.
-- [ ] (Handoff) Recarregar a extensão e validar os cenários: chegada de
-  e-mail novo dispara; sem loop; pastas não mapeadas intocadas; UX
-  refinada.
+- [x] Estado exato: ler `arrival-diff.ts` + os trechos de chegada/varredura
+  do `outlook-content.ts` como estão AGORA no disco.
+- [ ] Identificar o mecanismo do loop (candidatos: poda + virtualização;
+  identidade oscilando; chegada em cadeia via observer).
+- [ ] Correção na causa raiz.
+- [ ] Testes automatizados atualizados.
+- [ ] `npm run check` + Playwright verdes.
+- [ ] Commit + push.
+- [ ] (Handoff) Validação do usuário na caixa real.

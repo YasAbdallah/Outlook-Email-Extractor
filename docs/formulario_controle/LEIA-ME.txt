@@ -1,0 +1,14 @@
+# Pacote atualizado — Controle FUST (v2)
+
+- `01_especificacao_funcional_controle_fust_v2.docx`: especificação funcional editável em Word.
+- `01_especificacao_funcional_controle_fust_v2.md`: mesma especificação em Markdown.
+- `02_prompt_agente_IA_controle_fust_v2.md`: prompt completo para o agente implementar a funcionalidade.
+
+Decisões incorporadas:
+- Primeiro acesso ao e-mail cria apenas o registro de Controle FUST, sem criar chamado.
+- Parceiro = parceiro responsável pelo chamado.
+- RAT enviado tem valor atual por chamado e histórico de alterações.
+- Implantado = parceiro responsável pela implantação.
+- Status do controle é alterado manualmente.
+
+A lista definitiva de status do Controle FUST permanece pendente de confirmação. O pacote também orienta o agente a inspecionar o schema real do módulo de e-mail antes de criar relacionamentos ou migrations.

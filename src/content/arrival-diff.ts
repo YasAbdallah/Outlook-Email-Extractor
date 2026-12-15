@@ -18,6 +18,8 @@ export interface ArrivalRow {
   id: string;
   /** Assinatura do conteúdo visível da linha (hash, sem corpo). */
   signature: string;
+  /** Ids alternativos da MESMA linha (oscilação msg:/c:/k: entre renders). */
+  aliasIds?: string[];
 }
 
 export interface ArrivalDiffResult<T extends ArrivalRow = ArrivalRow> {
@@ -47,13 +49,56 @@ export interface ArrivalDiffResult<T extends ArrivalRow = ArrivalRow> {
  * - Sem `stableKey`: a linha não entra no baseline (não identificável de
  *   forma confiável; forçar um id de texto gerava o loop).
  */
+export type ArrivalIdentityStrength = 'strong' | 'weak';
+
+export interface ResolvedArrivalIdentity {
+  id: string;
+  signature: string;
+  strength: ArrivalIdentityStrength;
+  /** Ids alternativos da MESMA linha (oscilação msg:/c:/k: entre renders). */
+  aliasIds: string[];
+}
+
+/**
+ * Resolução CENTRALIZADA de identidade de chegada (ETAPA 4):
+ * 1. id da MENSAGEM exposto pela interface (`msg:`) — forte;
+ * 2. id de CONVERSA do DOM (`c:`) — fraco (compartilhado pela thread);
+ * 3. remetente|horário (`k:`) — último recurso.
+ * Sem nenhum dos três: null (fora do baseline — não inventar unicidade).
+ * Normalização (trim) e id de conversa é REJEITADO como id de mensagem
+ * (mesmo guard de computeIdentity em identity.ts). Os aliases preservam a
+ * compatibilidade com baselines existentes: qualquer id conhecido conta.
+ */
+export function resolveArrivalIdentity(input: {
+  messageId: string | null;
+  domId: string | null;
+  stableKey: string | null;
+}): ResolvedArrivalIdentity | null {
+  const messageId = (input.messageId ?? '').trim();
+  const domId = (input.domId ?? '').trim();
+  const stableKey = (input.stableKey ?? '').trim();
+  const isMessageId = messageId.length >= 6 && !/conversation/i.test(messageId);
+  const ids: string[] = [];
+  if (isMessageId) ids.push(`msg:${messageId}`);
+  if (domId) ids.push(`c:${domId}`);
+  if (stableKey && stableKey !== '|') ids.push(`k:${stableKey}`);
+  if (ids.length === 0) return null;
+  const [id, ...aliasIds] = ids;
+  const signatureSource = stableKey || domId || messageId;
+  return {
+    id,
+    signature: `s:${signatureSource}`,
+    strength: isMessageId ? 'strong' : 'weak',
+    aliasIds,
+  };
+}
+
 export function arrivalIdentity(
   domId: string | null,
   stableKey: string | null,
 ): ArrivalRow | null {
-  if (domId) return { id: `c:${domId}`, signature: `s:${stableKey ?? domId}` };
-  if (stableKey) return { id: `k:${stableKey}`, signature: `s:${stableKey}` };
-  return null;
+  const resolved = resolveArrivalIdentity({ messageId: null, domId, stableKey });
+  return resolved ? { id: resolved.id, signature: resolved.signature } : null;
 }
 
 /**
@@ -75,30 +120,50 @@ export function diffArrivals<T extends ArrivalRow>(
   baselineReady: boolean,
 ): ArrivalDiffResult<T> {
   const arrivals: T[] = [];
-  const currentIds = new Set<string>();
   // Baseline FORMADO no início do diff: já pronto, ou com entradas em memória
   // (população anterior). Com ele formado, qualquer desconhecida é chegada —
   // inclusive e-mails que chegaram entre dois scans.
   const formed = baselineReady || known.size > 0;
 
   for (const row of rows) {
-    currentIds.add(row.id);
-    const signature = known.get(row.id);
-    if (signature === undefined) {
+    // A MESMA linha pode re-renderizar sob outro id (msg:/c:/k:): qualquer
+    // id conhecido resolve — a oscilação de identidade NÃO gera chegada.
+    const ids = [row.id, ...(row.aliasIds ?? [])];
+    let knownSignature: string | undefined;
+    for (const id of ids) {
+      const signature = known.get(id);
+      if (signature !== undefined) {
+        knownSignature = signature;
+        break;
+      }
+    }
+    if (knownSignature === undefined) {
       if (formed) arrivals.push(row);
-    } else if (signature !== row.signature) {
+    } else if (knownSignature !== row.signature) {
       arrivals.push(row);
     }
-    known.set(row.id, row.signature);
+    for (const id of ids) known.set(id, row.signature);
   }
 
-  for (const key of [...known.keys()]) {
-    if (!currentIds.has(key)) known.delete(key);
-  }
-
+  // SEM poda: o baseline ACUMULA todas as identidades já vistas — linhas que
+  // saem da lista virtualizada e voltam NÃO re-chegam (nada é reaberto).
   // A população inicial termina neste diff: daqui em diante, conversa nova
   // é chegada real — mesmo na primeira sessão (baseline vazio ao carregar)
   // ou após troca de chave de pasta.
   const ready = formed || known.size > 0;
   return { arrivals, known, ready };
+}
+
+/**
+ * Cooldown de REABERTURA POR identidade (não por remetente/conversa):
+ * uma identidade já processada não é reaberta dentro da janela, mesmo que a
+ * assinatura oscile entre renders (AUDIT.md P1 — mata o loop de reabertura).
+ * Identidades nunca abertas e respostas legítimas (outro id, ou a mesma
+ * identidade após a janela) continuam sendo processadas normalmente.
+ */
+export const REOPEN_COOLDOWN_MS = 90_000;
+
+export function reopenAllowed(lastOpenedAt: number | undefined, now: number): boolean {
+  if (lastOpenedAt === undefined) return true;
+  return now - lastOpenedAt >= REOPEN_COOLDOWN_MS;
 }

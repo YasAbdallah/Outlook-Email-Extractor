@@ -8,8 +8,11 @@ import {
   setLastSweep,
 } from '@/background/scan-stats';
 import { sweepOpenTabs, sendToOpenTabs } from '@/background/rescan';
+import { baselineReadOrder } from '@/background/baseline-migration';
 import { services } from '@/services';
 import { RuntimeRequestSchema } from '@/shared/schemas';
+import { emailStatusFor, lifecycleMayCreate } from '@/content/arrival-lifecycle';
+import type { EmailRecord } from '@/shared/types';
 import type { RuntimeRequest, RuntimeResponse } from '@/shared/types';
 import { describeError } from '@/shared/types';
 import { slug } from '@/shared/utils/slug';
@@ -120,14 +123,19 @@ export async function handleRequest(raw: RuntimeRequest): Promise<RuntimeRespons
       // Baseline de conversas persistido no cursorHint da pasta (DATABASE.md):
       // sobrevive a reinício do navegador e permite detectar chegadas
       // ocorridas enquanto o computador estava desligado.
-      const state = await services.repos.folders.get(request.payload.folderKey);
-      let baseline: Record<string, string> = {};
-      try {
-        baseline = state?.cursorHint ? (JSON.parse(state.cursorHint) as Record<string, string>) : {};
-      } catch {
-        baseline = {};
+      // Migração P6: lê a chave canônica (slug) e, se vazia, o nome cru
+      // legado — dados antigos são herdados sem duplicar e sem perder.
+      for (const key of baselineReadOrder(request.payload.folderKey, request.payload.legacyFolderKey)) {
+        const state = await services.repos.folders.get(key);
+        let baseline: Record<string, string> = {};
+        try {
+          baseline = state?.cursorHint ? (JSON.parse(state.cursorHint) as Record<string, string>) : {};
+        } catch {
+          baseline = {};
+        }
+        if (Object.keys(baseline).length > 0) return { ok: true, data: { baseline } };
       }
-      return { ok: true, data: { baseline } };
+      return { ok: true, data: { baseline: {} } };
     }
 
     case 'SAVE_FOLDER_BASELINE': {
@@ -138,7 +146,60 @@ export async function handleRequest(raw: RuntimeRequest): Promise<RuntimeRespons
         enabled: state?.enabled ?? true,
         lastVisitedAt: state?.lastVisitedAt ?? new Date().toISOString(),
         lastObservedAt: new Date().toISOString(),
-        cursorHint: JSON.stringify(request.payload.baseline).slice(0, 24_000),
+        cursorHint: JSON.stringify(request.payload.baseline),
+      });
+      return { ok: true };
+    }
+
+    case 'ARRIVAL_STATE': {
+      // Ciclo de vida persistido da chegada (ETAPA 6): registrar a chegada e
+      // concluir a extração deixam de ser a mesma operação. Upsert por
+      // identityKey; PROCESSING é recuperável pelo RecoverInterrupted no
+      // boot do service worker.
+      const { identityKey, folderKey, state, attempts, errorMessage } = request.payload;
+      const emailStatus = emailStatusFor(state);
+      const now = new Date().toISOString();
+      const existing = await services.repos.emails.findByIdentityKey(identityKey);
+      // Update-only para conclusão/falha/ignorado (bug do registro vazio
+      // "Concluído"): o registro de extração é criado pelo pipeline de
+      // candidatos (regra casou + perfis). Sem registro, só o rastro de
+      // auditoria (`no-rule-matched`) explica o porquê.
+      if (!existing && !lifecycleMayCreate(state)) {
+        return { ok: true, data: { skipped: 'no-record' } };
+      }
+      const terminal = emailStatus === 'completed' || emailStatus === 'error';
+      const record: EmailRecord = existing ?? {
+        id: `arrival:${identityKey}`,
+        accountKey: 'outlook-web',
+        sourceMessageId: null,
+        identityKey,
+        identityConfidence: 'fallback',
+        folderKey,
+        folderName: null,
+        sender: { address: null, name: null },
+        recipients: [],
+        subject: null,
+        sentAt: null,
+        receivedAt: null,
+        originalBodyText: null,
+        normalizedBodyText: null,
+        status: emailStatus,
+        matchedRuleId: null,
+        activeProfileId: null,
+        attributes: {},
+        createdAt: now,
+        updatedAt: now,
+        lastProcessedAt: null,
+        lastError: null,
+        latestRunId: null,
+      };
+      await services.repos.emails.save({
+        ...record,
+        status: emailStatus,
+        updatedAt: now,
+        lastError: errorMessage ?? record.lastError,
+        lastProcessedAt: terminal ? now : record.lastProcessedAt,
+        attributes: { ...record.attributes, arrivalAttempts: String(attempts) },
       });
       return { ok: true };
     }

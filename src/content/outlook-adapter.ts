@@ -331,10 +331,39 @@ export class OutlookAdapter {
    * assunto faltava. `null` quando a linha não expõe remetente nem
    * horário.
    */
+  /**
+   * ID da MENSAGEM exposto pela linha (NÃO o id de conversa) — identidade
+   * forte para chegadas quando o Outlook o expõe. Mesmo guard de
+   * computeIdentity (identity.ts): ≥6 chars e não-`conversation`.
+   */
+  rowMessageId(row: Element): string | null {
+    const attributes = this.readAttributes(row);
+    const id = (attributes['messageId'] ?? attributes['itemId'] ?? '').trim();
+    return id.length >= 6 && !/conversation/i.test(id) ? id : null;
+  }
+
+  /**
+   * identityKey do CANDIDATO da mensagem aberta (mesma computação de
+   * `readOpenedMessage` + `computeIdentity`) — a MESMA chave que o merge do
+   * corpo (DETECTED_CANDIDATES) usa. Assim o registro de ciclo de vida e o
+   * registro de extração são O MESMO registro: o "concluído" recebe o corpo.
+   * `unknown:` (identidade volátil) → null — não inventar unicidade.
+   */
+  openedCandidateIdentityKey(document: Document, folder: FolderInfo): string | null {
+    const body = this.readOpenedBody(document);
+    const [candidate] = this.readOpenedMessage(document, folder, body, new Date().toISOString());
+    if (!candidate) return null;
+    return candidate.identityKey.startsWith('unknown:') ? null : candidate.identityKey;
+  }
+
   rowStableKey(row: Element, folder: FolderInfo): string | null {
     const detail = this.readRow(row, folder, null, new Date().toISOString());
-    const key = `${detail.sender.address ?? detail.sender.name ?? ''}|${detail.sentAt ?? ''}`;
-    return key === '|' ? null : key;
+    const sender = detail.sender.address ?? detail.sender.name ?? '';
+    const sentAt = detail.sentAt ?? '';
+    // Exige remetente E horário: um só não identifica (sender| vira lixo de
+    // aria-label como "Item 2 de 3"; |horário colide entre remetentes).
+    if (!sender || !sentAt) return null;
+    return `${sender}|${sentAt}`;
   }
 
   private readOpenedMessage(
@@ -533,10 +562,18 @@ function parseContact(raw: string | null): { name: string | null; address: strin
   return { name: safeText(raw, 300), address: null };
 }
 
+/** "Item N de M" (posição na lista, pt-BR/en) — NUNCA é remetente/assunto. */
+const ROW_POSITION_LABEL = /^item\s+\d+\s+(?:de|of)\s+\d+$/i;
+
 /** Interpreta rótulos de linha do OWA: "Remetente, Assunto, 17/01/2026". */
 export function parseRowLabel(label: string | null): { sender: string | null; subject: string | null; sentAt: string | null } {
   if (!label) return { sender: null, subject: null, sentAt: null };
-  const parts = label.split(',').map((part) => part.trim()).filter(Boolean);
+  // O rótulo do OWA pode começar com a posição na lista ("Item 2 de 3"):
+  // tratá-lo como remetente gerava identidade e regra com lixo.
+  const parts = label
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '' && !ROW_POSITION_LABEL.test(part));
   const sender = parts[0] ?? null;
   const subject = parts.length >= 2 ? parts[1] : null;
   let sentAt: string | null = null;

@@ -1,6 +1,8 @@
+import { ArrivalQueue } from '@/content/arrival-queue';
+import { waitForBody } from '@/content/body-wait';
 import { OutlookDomObserver } from '@/content/dom-observer';
 import { browserDomReader, OutlookAdapter } from '@/content/outlook-adapter';
-import { arrivalIdentity, diffArrivals, isLegacyBaseline } from '@/content/arrival-diff';
+import { diffArrivals, isLegacyBaseline, reopenAllowed, resolveArrivalIdentity } from '@/content/arrival-diff';
 import { RuntimeRequestSchema, RuntimeResponseSchema } from '@/shared/schemas';
 import type { DetectedCandidatesPayload, FolderState, RuntimeRequest } from '@/shared/types';
 import { createCorrelationId } from '@/shared/utils/id';
@@ -108,6 +110,9 @@ if (!adapter.isSupportedPage(window.location.href)) {
     if (parsed.data.type === 'SWEEP_CANCEL') {
       // Interrompe a varredura em andamento entre uma mensagem e a próxima.
       sweepCancelRequested = true;
+      // Também interrompe a fila de chegadas ENTRE mensagens (pendentes
+      // permanecem na fila e a drenagem seguinte as retoma).
+      arrivalQueue.requestCancel();
       sendResponse({ ok: true, data: { cancelRequested: true } });
       return false;
     }
@@ -172,6 +177,9 @@ async function getStatus(): Promise<StatusData> {
 /** Evita varreduras concorrentes entre observer, alarme e mudança de visibilidade. */
 async function scanOnce(includeRows = true): Promise<void> {
   if (scanning) return;
+  // Mutações geradas pela PRÓPRIA abertura (openRow) não disparam varredura:
+  // sem esta supressão, openRow → mutação → scan realimentava o loop (P1).
+  if (Date.now() < suppressMutationsUntil) return;
   scanning = true;
   try {
     await scan(includeRows);
@@ -230,26 +238,30 @@ async function scan(includeRows: boolean): Promise<void> {
     // transitoriamente ausente) → troca de baseline → todas as conversas
     // "desconhecidas" → chegadas fantasma → varredura em loop. Sem nome
     // legível, a passada de chegadas é adiada para o próximo scan.
-    const baselineFolder = adapter.readFolderName(document);
-    if (!baselineFolder) return;
+    const rawFolderName = adapter.readFolderName(document);
+    if (!rawFolderName) return;
+    // Chave canônica do baseline: SEMPRE slug (mesma representação de scan e
+    // sweepFolder — P6: nome cru nunca mais grava um segundo baseline).
+    const baselineFolder = slug(rawFolderName);
     if (baselineLoadedForFolder !== baselineFolder) {
-      await loadBaseline(baselineFolder);
+      await loadBaseline(baselineFolder, rawFolderName);
       baselineLoadedForFolder = baselineFolder;
     }
     // O escopo aprendido governa a chegada automática:
     // - 1ª visita (escopo ainda desconhecido): aguarda o próximo scan (o
     //   talvezAutoSweep aprende o escopo via SWEEP_CHECK);
     // - pasta NÃO coberta por regras: NENHUMA mensagem é aberta;
-    // - `Somente futuras`: gatilho = linhas marcadas como não lidas (sem
-    //   baseline de texto);
-    // - `Histórico acessível`: baseline de chegadas, como antes.
+    // - `Somente futuras`: chegadas (baseline) — só e-mails novos são abertos;
+    // - `Histórico acessível`: idem (a caminhada completa é da varredura).
+    // A consulta usa o MESMO formato da gravação (slug) — nome cru nunca
+    // batia e as chegadas ficavam travadas em "escopo ainda não conhecido".
     const scope = folderScopeCache.get(baselineFolder);
     if (!scope) {
-      console.info(`[OEE] pasta "${baselineFolder}": escopo ainda não conhecido — chegadas aguardam o próximo scan.`);
+      console.info(`[OEE] pasta "${rawFolderName}": escopo ainda não conhecido — chegadas aguardam o próximo scan.`);
     } else if (!scope.allowed) {
-      console.info(`[OEE] pasta "${baselineFolder}" sem regra ativa: chegadas não abrem mensagens aqui.`);
+      console.info(`[OEE] pasta "${rawFolderName}" sem regra ativa: chegadas não abrem mensagens aqui.`);
     } else if (scope.historyMode === 'futureOnly') {
-      await detectArrivals({ ...status, folderKey: baselineFolder }, { unreadOnly: true });
+      await detectArrivals({ ...status, folderKey: baselineFolder });
     } else {
       if (baselineLoadedForFolder !== baselineFolder) {
         await loadBaseline(baselineFolder);
@@ -259,7 +271,9 @@ async function scan(includeRows: boolean): Promise<void> {
     }
     // Motor de varredura automática: toda pasta coberta por regras é varrida
     // (uma vez por sessão) assim que o nome dela fica legível no DOM.
-    void maybeAutoSweep();
+    // AGUARDADO (não fire-and-forget): a varredura não pode intercalar com
+    // a passada de chegadas em curso (reentrada/aberturas intercaladas).
+    await maybeAutoSweep();
   }
 }
 
@@ -307,12 +321,12 @@ interface FolderScope {
 }
 const folderScopeCache = new Map<string, FolderScope>();
 
-async function loadBaseline(folderKey: string): Promise<void> {
+async function loadBaseline(folderKey: string, legacyRawName?: string): Promise<void> {
   knownConversations.clear();
   arrivalBaselineReady = false;
   lastSavedBaselineJson = '';
   try {
-    const data = await send({ type: 'GET_FOLDER_BASELINE', payload: { folderKey } });
+    const data = await send({ type: 'GET_FOLDER_BASELINE', payload: { folderKey, legacyFolderKey: legacyRawName } });
     const persisted = (data as { baseline?: Record<string, string> } | null)?.baseline ?? {};
     if (isLegacyBaseline(persisted)) {
       // Baseline LEGADO (formatos anteriores ao c:/k:): não casa com as
@@ -339,15 +353,140 @@ async function saveBaseline(folderKey: string): Promise<void> {
   lastSavedBaselineJson = json;
   try {
     await send({ type: 'SAVE_FOLDER_BASELINE', payload: { folderKey, baseline } });
-  } catch {
-    // Falha de persistência não deve interromper a detecção.
+  } catch (error) {
+    // Falha de persistência não deve interromper a detecção — mas não é
+    // silenciosa (observabilidade do baseline).
+    console.warn(
+      '[OEE] baseline não persistido:',
+      error instanceof Error ? error.message.slice(0, 200) : error,
+    );
   }
 }
 
-async function detectArrivals(
-  status: StatusData,
-  options: { unreadOnly?: boolean } = {},
-): Promise<void> {
+/**
+ * Mutex de chegada: UMA passada por vez. Passada simultânea (RESCAN, observer,
+ * sweepFolder) é recusada com log — as detecções pendentes permanecem no DOM e
+ * são coletadas no próximo scan (nenhuma chegada é descartada).
+ */
+let arrivalProcessing = false;
+/** Última abertura POR identidade (cooldown de reabertura; não por remetente). */
+const lastOpenedAtByIdentity = new Map<string, number>();
+/** Tentativas de processamento por identidade (persistidas no registro). */
+const arrivalAttempts = new Map<string, number>();
+/** Janela curta em que mutações geradas pela própria abertura não disparam scan. */
+let suppressMutationsUntil = 0;
+const MUTATION_SUPPRESS_MS = 2_000;
+/** Espera pelo corpo da mensagem aberta (janela e passo configuráveis). */
+const BODY_WAIT_TIMEOUT_MS = 8_000;
+const BODY_WAIT_INTERVAL_MS = 600;
+
+/** Tarefa de chegada: identidade + assinatura + elemento da linha. */
+interface ArrivalTask {
+  id: string;
+  signature: string;
+  element: HTMLElement;
+  /** Ids alternativos da mesma linha (oscilação msg:/c:/k:). */
+  aliasIds?: string[];
+}
+
+/** Status mais recente usado pelo worker da fila (definido a cada passada). */
+let arrivalQueueStatus: StatusData | null = null;
+
+/** Abre, aguarda o painel e extrai. Baseline marcado APÓS concluir. */
+/** Estado do ciclo de vida reportado ao background (best-effort: uma falha
+ * de persistência não interrompe o processamento — fica no log). */
+function recordArrivalState(
+  identityKey: string,
+  folderKey: string,
+  state: 'queued' | 'processing' | 'completed' | 'failed' | 'ignored',
+  extra: { attempts?: number; errorMessage?: string } = {},
+): void {
+  void send({
+    type: 'ARRIVAL_STATE',
+    payload: {
+      identityKey,
+      folderKey,
+      state,
+      attempts: extra.attempts,
+      errorMessage: extra.errorMessage ?? null,
+    },
+  }).catch(() => undefined);
+}
+
+async function processArrivalTask(task: ArrivalTask): Promise<void> {
+  const status = arrivalQueueStatus;
+  if (!status || !contextValid()) return;
+  const folderKey = status.folderKey || 'desconhecida';
+  const attempts = (arrivalAttempts.get(task.id) ?? 0) + 1;
+  arrivalAttempts.set(task.id, attempts);
+  recordArrivalState(task.id, folderKey, 'processing', { attempts });
+  try {
+    openRow(task.element);
+    await new Promise((resolve) => setTimeout(resolve, status.autoOpenDelayMs));
+    // Espera CONDICIONAL pelo painel (ETAPA 5): polling com backoff dentro de
+    // janela; presença do elemento no DOM NÃO basta.
+    const wait = await waitForBody(() => adapter.readOpenedBody(document), {
+      timeoutMs: BODY_WAIT_TIMEOUT_MS,
+      intervalMs: BODY_WAIT_INTERVAL_MS,
+    });
+    if (!wait.ok) {
+      console.warn(
+        `[OEE] extração falhou · corpo não disponível · id: ${task.id} · tentativas: ${wait.attempts}`,
+      );
+    }
+    // Detalhe apenas: o corpo chega e é mesclado no registro existente.
+    await scan(false);
+    knownConversations.set(task.id, task.signature);
+    // Aliases sincronizados: a oscilação msg:/c:/k: não re-detecta a mensagem.
+    for (const aliasId of task.aliasIds ?? []) knownConversations.set(aliasId, task.signature);
+    lastOpenedAtByIdentity.set(task.id, Date.now());
+    // O registro de ciclo de vida é O MESMO registro do candidato aberto:
+    // a identityKey é a mesma que o merge do corpo (DETECTED_CANDIDATES)
+    // usa — o "concluído" recebe o corpo extraído, sem registro gêmeo vazio.
+    const folderInfo = adapter.getFolderInfo(document, window.location.href);
+    const recordKey = adapter.openedCandidateIdentityKey(document, folderInfo) ?? task.id;
+    recordArrivalState(recordKey, folderKey, 'completed', { attempts });
+    if (recordKey !== task.id) {
+      // Fecha o registro provisório da chegada (c:/k:) sem erro falso.
+      recordArrivalState(task.id, folderKey, 'ignored');
+    }
+  } catch (error) {
+    recordArrivalState(task.id, folderKey, 'failed', {
+      attempts,
+      errorMessage: error instanceof Error ? error.message.slice(0, 300) : 'erro desconhecido',
+    });
+    throw error;
+  }
+}
+
+/**
+ * Fila serializada de chegadas: worker ÚNICO, dedupe por identidade;
+ * chegadas detectadas durante o processamento são acumuladas (ETAPA 2).
+ */
+const arrivalQueue = new ArrivalQueue<ArrivalTask>({
+  worker: processArrivalTask,
+  onError: (id, error) =>
+    console.warn(
+      '[OEE] processamento falhou · id:',
+      id,
+      error instanceof Error ? error.message.slice(0, 200) : error,
+    ),
+});
+
+async function detectArrivals(status: StatusData): Promise<void> {
+  if (arrivalProcessing) {
+    console.info('[OEE] chegada ignorada · passada de chegadas já em andamento (reentrada bloqueada).');
+    return;
+  }
+  arrivalProcessing = true;
+  try {
+    await runDetectArrivals(status);
+  } finally {
+    arrivalProcessing = false;
+  }
+}
+
+async function runDetectArrivals(status: StatusData): Promise<void> {
   const rows = adapter.listRows(document).filter((row): row is HTMLElement => row instanceof HTMLElement);
   const folder = adapter.getFolderInfo(document, window.location.href);
 
@@ -368,26 +507,48 @@ async function detectArrivals(
   knownConversations.clear();
   for (const [key, signature] of diff.known) knownConversations.set(key, signature);
   arrivalBaselineReady = diff.ready;
-  await saveBaseline(status.folderKey ?? '');
-
-  if (diff.arrivals.length === 0) return;
-  // Escopo `Somente futuras`: só e-mails NOVOS marcados como não lidos são
-  // abertos (as demais linhas apenas entram no baseline, sem extração).
-  const pendentes = options.unreadOnly
-    ? diff.arrivals.filter((arrival) => adapter.isRowUnread(arrival.element))
-    : diff.arrivals;
-  if (pendentes.length === 0) return;
-  console.info(`[OEE] chegada detectada · ${pendentes.length} nova(s) linha(s) na pasta. Extraindo…`);
-  for (const arrival of pendentes.slice(0, status.autoOpenMaxMessages)) {
-    if (!contextValid()) {
-      warnContext();
-      return;
-    }
-    openRow(arrival.element);
-    await new Promise((resolve) => setTimeout(resolve, status.autoOpenDelayMs));
-    // Detalhe apenas: o corpo chega e é mesclado no registro existente.
-    await scan(false);
+  if (diff.arrivals.length === 0) {
+    await saveBaseline(status.folderKey ?? '');
+    return;
   }
+  // Chegada = identidade DESCONHECIDA no baseline (e-mail novo). O marcador
+  // visual de "não lida" NÃO filtra aqui: quando a detecção falha no DOM
+  // real, o filtro engolia o e-mail novo (gravado no baseline sem
+  // extração — perdido para sempre).
+  console.info(
+    `[OEE] chegada detectada · ${diff.arrivals.length} nova(s) linha(s) na pasta. Extraindo…`,
+  );
+  arrivalQueueStatus = status;
+  let enfileiradas = 0;
+  let ignoradas = 0;
+  // TODAS as chegadas entram na fila (sem slice): o limite de concorrência é
+  // a serialização do worker — nunca a perda de identidades (ETAPA 2).
+  for (const arrival of diff.arrivals) {
+    if (arrival.strength === 'weak') {
+      console.info(`[OEE] identidade fraca (sem id forte de mensagem) · id: ${arrival.id}`);
+    }
+    // Cooldown POR identidade: reabertura recente da MESMA identidade não
+    // repete (loop de reabertura); outras identidades nunca são bloqueadas.
+    if (!reopenAllowed(lastOpenedAtByIdentity.get(arrival.id), Date.now())) {
+      console.info(`[OEE] chegada ignorada · cooldown de reabertura · id: ${arrival.id}`);
+      ignoradas += 1;
+      continue;
+    }
+    // Baseline marcado APÓS o processamento: a identidade sai do baseline
+    // agora e o worker a devolve quando a extração conclui — se o fluxo
+    // morrer no meio, o próximo scan re-detecta (cooldown evita loop).
+    knownConversations.delete(arrival.id);
+    arrivalQueue.enqueue(arrival.id, arrival);
+    enfileiradas += 1;
+    recordArrivalState(arrival.id, status.folderKey || 'desconhecida', 'queued');
+  }
+  console.info(
+    `[OEE] fila de chegadas · ${enfileiradas} enfileirada(s) · ${ignoradas} ignorada(s) por cooldown.`,
+  );
+  // Persistência SEM as identidades em processamento (marcadas ao concluir).
+  await saveBaseline(status.folderKey ?? '');
+  // Worker ÚNICO: processa serialmente; chegadas novas entram na MESMA fila.
+  await arrivalQueue.drainPending();
 }
 
 /** Abre uma linha do novo Outlook: sequência de mouse + teclado como fallback. */
@@ -398,6 +559,9 @@ function openRow(row: HTMLElement): void {
   row.dispatchEvent(new MouseEvent('mouseup', options));
   row.click();
   row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+  // Suprime o eco da PRÓPRIA abertura: as mutações que este clique gera no DOM
+  // não devem disparar scanOnce (janela curta cobre o burst de render).
+  suppressMutationsUntil = Date.now() + MUTATION_SUPPRESS_MS;
 }
 
 /**
@@ -503,7 +667,7 @@ async function sweepFolder(manual: boolean): Promise<{ opened: number; skipped: 
       console.info(
         `[OEE] escopo Somente futuras · pasta: ${folder.displayName} · processando apenas e-mails novos não lidos.`,
       );
-      await detectArrivals({ ...status, folderKey: coverage.folderKey }, { unreadOnly: true });
+      await detectArrivals({ ...status, folderKey: coverage.folderKey });
     }
 
     // Devolve o painel de leitura à mensagem que o usuário estava lendo.
@@ -553,11 +717,12 @@ function rowId(row: HTMLElement): string {
  * id do texto puro gerava chegadas fantasma (lista virtualizada + jitter de
  * texto) e a varredura reabria mensagens em loop, sem pausa.
  */
-function rowIdentity(row: HTMLElement, folder: { folderKey: string; displayName: string }): { id: string; signature: string } | null {
-  return arrivalIdentity(
-    row.getAttribute('data-convid') ?? row.getAttribute('data-item-id'),
-    adapter.rowStableKey(row, folder),
-  );
+function rowIdentity(row: HTMLElement, folder: { folderKey: string; displayName: string }) {
+  return resolveArrivalIdentity({
+    messageId: adapter.rowMessageId(row),
+    domId: row.getAttribute('data-convid') ?? row.getAttribute('data-item-id'),
+    stableKey: adapter.rowStableKey(row, folder),
+  });
 }
 
 function selectedRowId(): string | null {
@@ -597,11 +762,12 @@ async function openRows(rows: HTMLElement[], status: StatusData, summary: { open
       continue;
     }
     openRow(row);
-    row.dataset.oeeDone = CONTENT_BUILD;
     summary.opened += 1;
     await new Promise((resolve) => setTimeout(resolve, status.autoOpenDelayMs));
     // Somente o painel de leitura: linhas carregariam o corpo da mensagem anterior.
     await scanOnce(false);
+    // Marcado APÓS a extração (ETAPA 5): extração falha não marca a linha.
+    row.dataset.oeeDone = CONTENT_BUILD;
     const after = adapter.diagnose(document, window.location.href);
     console.info(
       `[OEE] leitura assistida · ${index}/${rows.length} · corpo: ${after.body ? 'sim' : 'não'} · assunto: ${after.subject ? 'sim' : 'não'} · remetente: ${after.sender ? 'sim' : 'não'} · data: ${after.sentAt ? 'sim' : 'não'}`,
