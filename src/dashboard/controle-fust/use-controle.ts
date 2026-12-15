@@ -37,6 +37,8 @@ export interface ChamadoDraft {
 
 export interface ControleFustUiState {
   emailId: string | null;
+  /** Token anti-corrida: cada `abrir` incrementa; respostas de gerações antigas são descartadas. */
+  geracaoAbrir: number;
   loading: boolean;
   saving: boolean;
   controle: ControleFustRecord | null;
@@ -94,6 +96,7 @@ const repositorioChamados = new ChamadosFustRepository();
 
 export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
   emailId: null,
+  geracaoAbrir: 0,
   loading: false,
   saving: false,
   controle: null,
@@ -108,7 +111,12 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
     // Guarda de idempotência percebida pela UI: duplo clique/auto-refresh não re-executa.
     // A idempotência real (reconexão, outra aba) continua garantida pelo índice único.
     if (get().emailId === email.id) return;
+    // Token de geração: cada `abrir` vale apenas se o e-mail ainda for o selecionado.
+    // Clicar na linha A e depois na B enquanto abrir(A) aguarda NÃO pode vincular o
+    // resultado de A (controle/draft/chamado) ao e-mail B, nem apagar o estado de B.
+    const geracao = get().geracaoAbrir + 1;
     set({
+      geracaoAbrir: geracao,
       emailId: email.id,
       loading: true,
       saving: false,
@@ -122,10 +130,17 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
     });
     try {
       const { controle } = await services.controleFust.abrir.execute(email);
+      // Resposta desatualizada (linha A depois de B): sai sem tocar o estado de B.
+      if (get().geracaoAbrir !== geracao || get().emailId !== email.id) return;
       const chamado = controle.chamadoId ? await repositorioChamados.get(controle.chamadoId) : null;
       const historico = controle.chamadoId ? await repositorioChamados.listarHistorico(controle.chamadoId) : [];
-      set({ controle, chamado, historico, dirty: false, loading: false, error: null });
+      if (get().geracaoAbrir !== geracao || get().emailId !== email.id) return;
+      // `dirty` NÃO é redefinido aqui: o `set` inicial já partiu de false e uma edição
+      // válida (mesma geração) não pode ser descartada ao concluir a abertura (minor 7).
+      set({ controle, chamado, historico, loading: false, error: null });
     } catch (error) {
+      // Falha de uma tentativa desatualizada não apaga o estado/erro de uma mais recente.
+      if (get().geracaoAbrir !== geracao || get().emailId !== email.id) return;
       set({ loading: false, error: mensagemErro(error) });
     }
   },

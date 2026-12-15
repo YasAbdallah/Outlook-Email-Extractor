@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   filterAndSortControles,
   type ControleFustFilterState,
@@ -9,7 +9,9 @@ import {
   useControleFustStore,
 } from '@/dashboard/controle-fust/use-controle';
 import { getDb } from '@/persistence/db';
-import { CONTROLE_FUST_STATUS_DEFAULT } from '@/controle-fust/types';
+import { CONTROLE_FUST_STATUS_DEFAULT, type ControleFustRecord } from '@/controle-fust/types';
+import { services } from '@/services';
+import type { EmailRecord } from '@/shared/types';
 import { makeEmail } from '../helpers';
 
 /**
@@ -24,6 +26,19 @@ import { makeEmail } from '../helpers';
 
 async function contar(store: 'controlesFust' | 'chamadosFust' | 'historicoStatusChamado'): Promise<number> {
   return (await (await getDb()).getAll(store)).length;
+}
+
+/** Controle "de A" fabricado para resoluções atrasadas (não passa pelo banco). */
+function controleFabricado(email: EmailRecord, id: string): ControleFustRecord {
+  return {
+    id,
+    emailId: email.id,
+    emailIdentityKey: email.identityKey,
+    chamadoId: null,
+    statusCodigo: CONTROLE_FUST_STATUS_DEFAULT,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
 }
 
 const filtrosBase = (): ControleFustFilterState => ({
@@ -87,6 +102,99 @@ describe('useControleFustStore — abrir (idempotência percebida pela UI)', () 
     expect(estado.chamado?.numeroChamadoVivo).toBe('INC-12345');
     expect(estado.historico).toHaveLength(1);
     expect(estado.dirty).toBe(false);
+  });
+});
+
+describe('useControleFustStore — corrida entre e-mails (token de geração)', () => {
+  beforeEach(() => {
+    useControleFustStore.getState().fechar();
+  });
+
+  it('abrir(A) pendente + abrir(B) → resolução atrasada de A NÃO sobrescreve o estado de B', async () => {
+    const emailA = makeEmail();
+    const emailB = makeEmail({ sourceMessageId: 'msg-0002', identityKey: 'msg:msg-0002' });
+    const realExecute = services.controleFust.abrir.execute.bind(services.controleFust.abrir);
+    let resolverA: ((valor: { controle: ControleFustRecord; created: boolean }) => void) | undefined;
+    const espiar = vi.spyOn(services.controleFust.abrir, 'execute').mockImplementation((email) => {
+      if (email.id === emailA.id) {
+        // A fica PENDENTE até o teste resolver (clicou na linha A, depois na B).
+        return new Promise((resolve) => { resolverA = resolve; });
+      }
+      return realExecute(email); // B resolve normalmente
+    });
+    try {
+      const abrirA = useControleFustStore.getState().abrir(emailA);
+      await useControleFustStore.getState().abrir(emailB);
+
+      const estadoB = useControleFustStore.getState();
+      expect(estadoB.emailId).toBe(emailB.id);
+      expect(estadoB.controle?.emailId).toBe(emailB.id);
+      expect(estadoB.loading).toBe(false);
+
+      // A resolve ATRASADO com um controle "de A" — sem a guarda, o estado viraria de A.
+      resolverA!({ controle: controleFabricado(emailA, 'controle-A'), created: true });
+      await abrirA;
+
+      const depois = useControleFustStore.getState();
+      expect(depois.emailId).toBe(emailB.id);
+      expect(depois.controle?.emailId).toBe(emailB.id);
+      expect(depois.controle?.id).toBe(estadoB.controle!.id);
+      expect(depois.controle!.id).not.toBe('controle-A');
+      expect(depois.loading).toBe(false);
+    } finally {
+      espiar.mockRestore();
+    }
+  });
+
+  it('falha atrasada de abrir(A) NÃO sobrescreve o erro nem o estado da tentativa mais recente (B)', async () => {
+    const emailA = makeEmail();
+    const emailB = makeEmail({ sourceMessageId: 'msg-0002', identityKey: 'msg:msg-0002' });
+    let rejeitarA: ((motivo: unknown) => void) | undefined;
+    const espiar = vi.spyOn(services.controleFust.abrir, 'execute').mockImplementation((email) => {
+      if (email.id === emailA.id) return new Promise((_resolve, reject) => { rejeitarA = reject; });
+      // B falha rápido (erro da tentativa MAIS RECENTE).
+      return Promise.reject(new Error('falha B'));
+    });
+    try {
+      const abrirA = useControleFustStore.getState().abrir(emailA); // pendente
+      await useControleFustStore.getState().abrir(emailB); // falha → erro de B
+
+      const estadoB = useControleFustStore.getState();
+      expect(estadoB.emailId).toBe(emailB.id);
+      expect(estadoB.error).toBe('falha B');
+
+      // A falha atrasado — não pode apagar/substituir o erro de B nem mexer em loading.
+      rejeitarA!(new Error('falha A atrasada'));
+      await abrirA;
+
+      const depois = useControleFustStore.getState();
+      expect(depois.emailId).toBe(emailB.id);
+      expect(depois.error).toBe('falha B');
+      expect(depois.loading).toBe(false);
+    } finally {
+      espiar.mockRestore();
+    }
+  });
+
+  it('concluir a abertura (mesma geração) não descarta edição do rascunho — dirty preservado (minor 7)', async () => {
+    const emailB = makeEmail();
+    let resolverB: ((valor: { controle: ControleFustRecord; created: boolean }) => void) | undefined;
+    const espiar = vi.spyOn(services.controleFust.abrir, 'execute').mockImplementation(() => {
+      return new Promise((resolve) => { resolverB = resolve; });
+    });
+    try {
+      const abrirB = useControleFustStore.getState().abrir(emailB); // pendente
+      useControleFustStore.getState().setDraft({ numeroChamadoVivo: 'EDITADO' }); // mesma geração
+      resolverB!({ controle: controleFabricado(emailB, 'controle-B'), created: true });
+      await abrirB;
+
+      const estado = useControleFustStore.getState();
+      expect(estado.controle?.id).toBe('controle-B'); // abertura concluída
+      expect(estado.dirty).toBe(true); // edição da mesma geração preservada
+      expect(estado.draft.numeroChamadoVivo).toBe('EDITADO');
+    } finally {
+      espiar.mockRestore();
+    }
   });
 });
 
