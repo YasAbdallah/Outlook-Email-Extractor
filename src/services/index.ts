@@ -1,4 +1,12 @@
 import { AuditService } from '@/audit/audit-service';
+import {
+  AssociarChamadoFustUseCase,
+  AbrirControleFustUseCase,
+  AtualizarStatusControleUseCase,
+  CriarChamadoFustUseCase,
+} from '@/controle-fust/use-cases';
+import { ChamadosFustRepository } from '@/controle-fust/repository-chamado';
+import { ControleFustRepository } from '@/controle-fust/repository-controle';
 import { DetectEmailsUseCase } from '@/core/use-cases/detect-email';
 import { DeleteEmailsUseCase } from '@/core/use-cases/delete-emails';
 import { ProcessEmailUseCase } from '@/core/use-cases/process-email';
@@ -24,6 +32,15 @@ const deleteEmails = new DeleteEmailsUseCase(repos, audit);
 const recoverInterrupted = new RecoverInterruptedUseCase(repos, processEmail, audit);
 const graphSweep = new GraphSweepUseCase(repos, audit, detectEmails);
 
+const reposControleFust = new ControleFustRepository();
+const reposChamadosFust = new ChamadosFustRepository();
+const controleFust = {
+  abrir: new AbrirControleFustUseCase(reposControleFust, audit),
+  atualizarStatus: new AtualizarStatusControleUseCase(reposControleFust, audit),
+  criarChamado: new CriarChamadoFustUseCase(reposControleFust, reposChamadosFust, audit),
+  associar: new AssociarChamadoFustUseCase(reposControleFust, reposChamadosFust, audit),
+};
+
 export const services = {
   repos,
   audit,
@@ -33,6 +50,7 @@ export const services = {
   deleteEmails,
   recoverInterrupted,
   graphSweep,
+  controleFust,
   refreshBadge: () => refreshBadge(repos),
 };
 
