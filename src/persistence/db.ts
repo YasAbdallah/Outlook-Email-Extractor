@@ -1,4 +1,5 @@
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { ChamadoFustRecord, ControleFustRecord, HistoricoStatusChamadoRecord } from '@/controle-fust/types';
 import { applyMigration } from '@/persistence/migrations';
 import type {
   AuditEvent,
@@ -41,10 +42,26 @@ export interface AppDB extends DBSchema {
   folderStates: { key: string; value: FolderState };
   /** Estado de autenticação do Microsoft Graph (chave única 'primary'). */
   graphAuth: { key: string; value: GraphAuthState };
+  /** Controle FUST — leitura sobre o e-mail original, nunca o modifica (Spec §12). */
+  controlesFust: {
+    key: string;
+    value: ControleFustRecord;
+    indexes: { 'by-identity': string; 'by-status': string }; // by-identity UNIQUE (emailIdentityKey)
+  };
+  chamadosFust: {
+    key: string;
+    value: ChamadoFustRecord;
+    indexes: { 'by-numero': string; 'by-inep': string }; // by-numero UNIQUE (numeroChamadoVivo)
+  };
+  historicoStatusChamado: {
+    key: string;
+    value: HistoricoStatusChamadoRecord;
+    indexes: { 'by-chamado': string };
+  };
 }
 
 export const DB_NAME = 'outlook-email-extractor';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 
 let dbPromise: Promise<IDBPDatabase<AppDB>> | undefined;
 

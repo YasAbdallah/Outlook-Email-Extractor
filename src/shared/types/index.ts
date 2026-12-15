@@ -56,6 +56,9 @@ export type RuntimeRequest = Infer<typeof RuntimeRequestSchema>;
 export type RuntimeResponse = Infer<typeof RuntimeResponseSchema>;
 export type GraphAuthState = Infer<typeof GraphAuthStateSchema>;
 
+// Domínio do Controle FUST (constantes de status + registros dos stores v3).
+export * from '@/controle-fust/types';
+
 export interface Result<T> {
   ok: true;
   data: T;

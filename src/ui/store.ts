@@ -15,7 +15,7 @@ import type {
 } from '@/shared/types';
 import { createCorrelationId } from '@/shared/utils/id';
 
-export type PageId = 'dashboard' | 'emails' | 'rules' | 'profiles' | 'audit' | 'export' | 'settings';
+export type PageId = 'dashboard' | 'emails' | 'controle-fust' | 'rules' | 'profiles' | 'audit' | 'export' | 'settings';
 
 interface UiState {
   ready: boolean;
