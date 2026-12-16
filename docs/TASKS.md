@@ -306,3 +306,12 @@ prontos, mas a validação em produção permanece pendente --- veja
 - Replicado da branch 2026-12-16-docker-mysql-projeto-fust (commit 56753b3).
 - Verificacao: 300 testes unitarios + 4 E2E verdes (master).
 
+
+## Correcao do acesso ao banco (container) � 2026-12-16
+
+- .env sem API_TOKEN (criado antes do campo existir): linha anexada;
+- container api nao existia (compose antigo so com db): docker compose up -d;
+- MySQL 8 / caching_sha2_password exigia a chave RSA: allowPublicKeyRetrieval
+  true no pool mysql2 (conexao interna do compose, sem trafego externo);
+- Verificado no container real: GET /chamados -> 200 com token; 401 sem.
+

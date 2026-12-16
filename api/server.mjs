@@ -37,6 +37,10 @@ const pool = mysql.createPool({
   waitForConnections: true,
   connectionLimit: 8,
   charset: 'utf8mb4',
+  // MySQL 8 (caching_sha2_password) exige a chave RSA do servidor em conexão
+  // sem TLS. A comunicação fica DENTRO da rede interna do compose (container
+  // ↔ container) — sem tráfego externo; sem esta opção toda query falha.
+  allowPublicKeyRetrieval: true,
 });
 
 const app = express();
