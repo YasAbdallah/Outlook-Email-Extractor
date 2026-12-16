@@ -131,8 +131,6 @@ Garantias:
 
 ## Limitações conhecidas desta fase
 
-- **Escola/UF/município são manuais** — o relacionamento automático pelo INEP chega com
-  a integração com o banco `projeto_fust`;
 - **RAT enviado, parceiros, visitas, AP e PAC** — seções da especificação ainda não
   implementadas (fatias futuras);
 - **Sem edição de campos** de um chamado já vinculado (somente o status do controle é
@@ -142,14 +140,78 @@ Garantias:
 - Os **filtros por parceiro e status do chamado** citados na especificação chegam
   junto com os parceiros.
 
+## Integração com o banco MySQL (`projeto_fust`) — implementada
+
+O banco **MySQL 8** roda em **Docker** (mesma rede do projeto) com uma **API HTTP local**
+— a extensão não conecta direto ao MySQL (extensões não abrem sockets TCP).
+
+### 1. Subir o banco + a API
+
+```powershell
+Copy-Item .env.example .env      # preencha MYSQL_ROOT_PASSWORD, MYSQL_PASSWORD e API_TOKEN
+docker compose up -d
+```
+
+- Serviço **`db`** (`mysql:8.0`, porta 3306): schema + carga do `inep`
+  (100.000 escolas do CSV — o arquivo **não é versionado**; deixe-o em
+  `docs/formulario_controle/escolas.csv` antes de subir);
+- Serviço **`api`** (`node:20-alpine`, porta 3000): `GET /health`,
+  `GET /chamados` (JOIN com o cadastro INEP), `POST /chamados` (upsert por
+  INC). **Token obrigatório** (header `x-api-token`) e **SQL sempre
+  parametrizado**; o status gravado é validado contra a própria tabela
+  `status_chamado`.
+
+### 2. Configurar o acesso na extensão
+
+**Configurações → Acesso ao Banco de dados (API)**: Endereço (`http://localhost:3000`),
+**Token** (o `API_TOKEN` do `.env`), botão **Testar conexão** e botão **Permitir acesso
+ao endereço** (permissão do navegador, concedida uma vez por endereço).
+
+### 3. A aba passa a exibir APENAS os dados do banco
+
+Com a API configurada, o Controle FUST mostra a tabela do banco
+(`chamados` + cadastro `inep`: Nº chamado, INEP, escola, data, status,
+descrição da falha) — inclusive o status **NORMALIZADO** gravado pelos
+e-mails de encerramento. Sem API configurada, o fluxo local (IndexedDB)
+continua.
+
+### 4. Salvar grava no banco
+
+Ao salvar um chamado no modal, a extensão também faz **`POST /chamados`**
+(upsert por INC). Falha de rede/FK **não desfaz o registro local** — o erro
+fica registrado e a aba refletirá o banco na próxima carga.
+
+### 5. Exportação SQL (aba Exportação/Backup)
+
+- **Chamados salvos** (`MySQL (.sql)`): script fiel ao schema — `INSERT
+  IGNORE INTO inep` (INEP existente **nunca é alterado**; sem conflito com o
+  cadastro oficial das 100.000 escolas) e **uma instrução por chamado** em
+  `INSERT INTO chamados` (INEP fora do cadastro derruba só aquela instrução
+  no import). Import **idempotente**: reimportar não duplica;
+- **E-mails → SQL** (visão estruturada): cada e-mail é derivado com as
+  mesmas regras do modal (INC/INEP/falha/escola do assunto); **Pronto** =
+  INC + INEP presentes; e-mails com status `ignored` nem aparecem nem são
+  exportados; e-mails **ENCERRADO/CANCELAMENTO** geram
+  `UPDATE chamados SET status_codigo = 'NORMALIZADO', descricao_problema =
+  <Motivo> WHERE numero_chamado_vivo = …` — sem Motivo, só o status (a
+  falha original é preservada).
+
+### 6. Títulos pela norma do perfil
+
+Os títulos seguem a mesma norma da aba E-mails: perfil `chamados…` →
+`CHAMADO - INC…`; perfil `cancelados/encerrados…` → `ENCERRADO - INC…`.
+
 ## Referência técnica
 
 Para detalhes de implementação (arquivos, use-cases, decisões e pendências completas),
 veja `docs/controle-fust.md` no repositório. Componentes principais:
 
-- `src/dashboard/pages-controle-fust.tsx` — a aba (lista + filtros + paginação);
+- `src/dashboard/pages-controle-fust.tsx` — a aba (lista + filtros + paginação; com API configurada, exibe os dados do banco);
 - `src/dashboard/controle-fust/controle-modal.tsx` — o modal em seções;
-- `src/dashboard/controle-fust/use-controle.ts` — estado do modal (idempotência, dirty-state, guard de corrida);
+- `src/dashboard/controle-fust/use-controle.ts` — estado do modal (idempotência, dirty-state, guard de corrida; salvar grava no banco via POST);
 - `src/controle-fust/types.ts` — domínio de status e registros;
 - `src/controle-fust/repository-*.ts` / `use-cases.ts` — persistência e regras;
+- `src/services/bd-api.ts` — cliente da API do banco (resposta validada com Zod);
+- `api/server.mjs` + `docker-compose.yml` — a API HTTP e os serviços Docker (db + api);
+- `src/export/mysql.ts` — geração dos scripts SQL (chamados e e-mails);
 - `src/persistence/migrations/index.ts` — migration v3 (`createV3`).
