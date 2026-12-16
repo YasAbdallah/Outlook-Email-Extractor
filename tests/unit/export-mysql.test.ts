@@ -1,8 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import { makeEmail } from '../helpers';
-import { chamadosToMysqlDump, sqlDate, sqlLiteral, sqlText } from '@/export/mysql';
+import {
+  chamadosToMysqlDump,
+  emailParaLinhaChamado,
+  emailsToMysqlDump,
+  estruturaExportacaoMysql,
+  sqlDate,
+  sqlLiteral,
+  sqlText,
+} from '@/export/mysql';
+import { valorEscola, valorUf, valorMunicipio } from '@/dashboard/controle-fust/campos';
 import type { ChamadoFustRecord } from '@/controle-fust/types';
 import type { EmailRecord } from '@/shared/types';
+
+const ASSUNTO_REAL =
+  'MANUTENÇÃO - SPREAD - INEP 24296317 - CMEI JOANITA ARRUDA CAMARA - ID 2149062 - CHAMADO INC10723129Resumir este email';
+
+/** Estrutura real do e-mail do NOC: a falha fica ROTULADA no corpo. */
+const CORPO_NOC = [
+  'MANUTENÇÃO - SPREAD',
+  '',
+  'INEP: 24296317',
+  'Escola: CMEI JOANITA ARRUDA CAMARA',
+  'Descrição da falha: FW Down, favor verificar infra, bem como se o equipamento está ligado/conectado.',
+  '',
+  'Status: em atendimento',
+  '',
+  'Atenciosamente,',
+  'NOC Vivo',
+].join('\n');
 
 /** Chamado do Controle FUST com o formato real do chamado INEP. */
 const makeChamado = (overrides: Partial<ChamadoFustRecord> = {}): ChamadoFustRecord => {
@@ -116,5 +142,82 @@ describe('chamadosToMysqlDump (schema projeto_fust)', () => {
     expect(dump.sql).not.toContain('INSERT INTO');
     expect(dump.sql).toContain('nenhum cadastro INEP completo');
     expect(dump.sql).toContain('nenhum chamado para importar');
+  });
+});
+
+describe('e-mails da aba E-mails → schema (mesmas regras de extração)', () => {
+  const emailChamado = makeEmail({
+    subject: ASSUNTO_REAL,
+    receivedAt: '2026-12-15T10:00:00.000Z',
+    normalizedBodyText: CORPO_NOC,
+  });
+
+  it('mapeia e-mail → linha do schema (INC/INEP/escola do assunto, falha do corpo)', () => {
+    const linha = emailParaLinhaChamado(emailChamado);
+    expect(linha.numeroChamadoVivo).toBe('INC10723129');
+    expect(linha.inep).toBe('24296317');
+    expect(linha.escola).toBe('CMEI JOANITA ARRUDA CAMARA');
+    expect(linha.dataVivo).toBe('2026-12-15T10:00:00.000Z');
+    expect(linha.escopo).toBe(
+      'FW Down, favor verificar infra, bem como se o equipamento está ligado/conectado.',
+    );
+    expect(linha.statusCodigo).toBe('PENDENTE AGENDAMENTO');
+  });
+
+  it('escola: atributo do perfil tem prioridade sobre o assunto', () => {
+    expect(valorEscola(makeEmail({ subject: ASSUNTO_REAL, attributes: {} }))).toBe(
+      'CMEI JOANITA ARRUDA CAMARA',
+    );
+    expect(
+      valorEscola(makeEmail({ subject: ASSUNTO_REAL, attributes: { 'nome da escola': 'Outra' } })),
+    ).toBe('Outra');
+  });
+
+  it('UF e município só existem se o perfil extrair (atributos)', () => {
+    expect(valorUf(emailChamado)).toBeNull();
+    expect(valorMunicipio(emailChamado)).toBeNull();
+    expect(valorUf(makeEmail({ attributes: { UF: 'DF' } }))).toBe('DF');
+    expect(valorMunicipio(makeEmail({ attributes: { 'município': 'Brasília' } }))).toBe('Brasília');
+  });
+
+  it('emailsToMysqlDump gera o MESMO dump do chamados com a linha mapeada', () => {
+    const doEmail = emailsToMysqlDump([emailChamado], '2026-12-16T12:00:00.000Z');
+    const doChamado = chamadosToMysqlDump([emailParaLinhaChamado(emailChamado)], '2026-12-16T12:00:00.000Z');
+    expect(doEmail.sql).toBe(doChamado.sql);
+  });
+
+  it('e-mail sem INC não é chamado: ignorado no dump e marcado na visão', () => {
+    const semInc = makeEmail({ subject: 'Circular informativa sem código', attributes: {}, originalBodyText: null, normalizedBodyText: null });
+    const dump = emailsToMysqlDump([semInc], '2026-12-16T12:00:00.000Z');
+    expect(dump.exportados).toBe(0);
+    expect(dump.ignorados).toBe(1);
+    const estrutura = estruturaExportacaoMysql([semInc]);
+    expect(estrutura.prontos).toBe(0);
+    expect(estrutura.linhas[0]?.faltando).toContain('Nº chamado (INC)');
+  });
+
+  it('visão estruturada marca pronto/incompleto com os campos faltantes', () => {
+    const estrutura = estruturaExportacaoMysql([emailChamado]);
+    const linha = estrutura.linhas[0];
+    expect(linha?.titulo).toBe('CHAMADO - INC10723129');
+    // escola vem do assunto, mas UF/Município não constam no e-mail: incompleto.
+    expect(linha?.pronto).toBe(false);
+    expect(linha?.faltando).toEqual(['UF', 'Município']);
+    expect(estrutura.prontos).toBe(0);
+    expect(estrutura.incompletos).toBe(1);
+  });
+
+  it('com atributos de UF/município do perfil: linha fica PRONTA', () => {
+    const completo = makeEmail({
+      subject: ASSUNTO_REAL,
+      attributes: { 'UF': 'DF', 'Município': 'Brasília' },
+      normalizedBodyText: CORPO_NOC,
+    });
+    const estrutura = estruturaExportacaoMysql([completo]);
+    expect(estrutura.linhas[0]?.pronto).toBe(true);
+    expect(estrutura.prontos).toBe(1);
+    const dump = emailsToMysqlDump([completo], '2026-12-16T12:00:00.000Z');
+    expect(dump.exportados).toBe(1);
+    expect(dump.sql).toContain("'DF', 'Brasília', ''");
   });
 });

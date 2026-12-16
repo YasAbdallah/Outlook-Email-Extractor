@@ -192,3 +192,26 @@ export function tituloControle(email: EmailRecord): string {
   if (inep) return `INEP ${inep}`;
   return stripUiButtonText(email.subject ?? '');
 }
+
+/**
+ * Nome da escola: primeiro atributo com chave "escola"; fora disso, o trecho
+ * do ASSUNTO entre o código INEP e o " - ID <n>" — formato real dos chamados
+ * do NOC: "… INEP 24296317 - CMEI JOANITA ARRUDA CAMARA - ID 2149062 …".
+ */
+export function valorEscola(email: EmailRecord): string | null {
+  const porChave = valorPorChave(email, /escola/i);
+  if (porChave) return porChave;
+  const assunto = stripUiButtonText(email.subject ?? '');
+  const m = /\bINEP\s*\d{8}\s*[-–]\s*(.+?)\s*[-–]\s*ID\s*\d+/i.exec(assunto);
+  return m?.[1]?.trim() || null;
+}
+
+/** UF: só atributo do perfil (não consta no assunto do chamado). */
+export function valorUf(email: EmailRecord): string | null {
+  return valorPorChave(email, /^(uf|estado)$/i);
+}
+
+/** Município: só atributo do perfil (não consta no assunto do chamado). */
+export function valorMunicipio(email: EmailRecord): string | null {
+  return valorPorChave(email, /munic[íi]pio/i);
+}

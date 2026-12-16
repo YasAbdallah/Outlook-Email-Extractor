@@ -25,7 +25,7 @@ import {
   toXlsx,
   type ExportColumn,
 } from '@/export';
-import { chamadosToMysqlDump } from '@/export/mysql';
+import { chamadosToMysqlDump, emailsToMysqlDump, estruturaExportacaoMysql } from '@/export/mysql';
 import { ChamadosFustRepository } from '@/controle-fust/repository-chamado';
 import { effectiveProfileIds } from '@/core/rules/matcher';
 import { WayBand, WayCount } from '@/ui/components';
@@ -1107,6 +1107,7 @@ export function ExportPage() {
   const [selectedColumns, setSelectedColumns] = useState<string[]>([]);
 
   const available = useMemo(() => availableColumns(emails, runs), [emails, runs]);
+  const estruturaMysql = useMemo(() => estruturaExportacaoMysql(emails), [emails]);
   const toggleColumn = (id: string): void =>
     setSelectedColumns((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
 
@@ -1149,6 +1150,24 @@ export function ExportPage() {
     downloadBlob(
       new Blob([dump.sql], { type: 'text/plain;charset=utf-8' }),
       `projeto_fust_chamados-${date}.sql`,
+    );
+    setMessage(
+      `${t('mysqlExportado')}: ${dump.exportados}${dump.ignorados > 0 ? ` · ${t('mysqlIgnorados')}: ${dump.ignorados}` : ''}`,
+    );
+  };
+
+  /** E-mails da aba E-mails → SQL do banco projeto_fust (mesmas regras de
+   * extração do Controle FUST; o dump ignora e-mails sem dados completos). */
+  const exportMysqlEmails = async (): Promise<void> => {
+    const dump = emailsToMysqlDump(emails);
+    if (dump.exportados === 0) {
+      setMessage(t('mysqlEmailsNada'));
+      return;
+    }
+    const date = new Date().toISOString().slice(0, 10);
+    downloadBlob(
+      new Blob([dump.sql], { type: 'text/plain;charset=utf-8' }),
+      `emails_projeto_fust-${date}.sql`,
     );
     setMessage(
       `${t('mysqlExportado')}: ${dump.exportados}${dump.ignorados > 0 ? ` · ${t('mysqlIgnorados')}: ${dump.ignorados}` : ''}`,
@@ -1248,6 +1267,57 @@ export function ExportPage() {
             </Button>
           </div>
           {message ? <p className="text-xs text-muted-foreground">{message}</p> : null}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('mysqlEmailsTitle')}</CardTitle>
+          <p className="text-xs text-muted-foreground">{t('mysqlEmailsHint')}</p>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => void exportMysqlEmails()} title={t('mysqlHint')}>
+              <Download className="h-4 w-4" /> {t('mysqlEmailsExport')}
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              {t('mysqlEmailsProntos')}: {estruturaMysql.prontos} · {t('mysqlIgnorados')}: {estruturaMysql.incompletos}
+            </span>
+          </div>
+          <div className="max-h-72 overflow-auto rounded-md border">
+            <table className="w-full text-xs">
+              <thead className="text-left">
+                <tr className="border-b">
+                  <th className="p-2 font-medium">{t('colTitulo')}</th>
+                  <th className="p-2 font-medium">INEP</th>
+                  <th className="p-2 font-medium">{t('colEscola')}</th>
+                  <th className="p-2 font-medium">{t('colRecebido')}</th>
+                  <th className="p-2 font-medium">{t('colFalha')}</th>
+                  <th className="p-2 font-medium">{t('colSituacao')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {estruturaMysql.linhas.map((linha) => (
+                  <tr key={linha.emailId} className="border-t align-top">
+                    <td className="whitespace-nowrap p-2">{linha.titulo}</td>
+                    <td className="p-2">{linha.inep ?? '—'}</td>
+                    <td className="p-2">{linha.escola ?? '—'}</td>
+                    <td className="whitespace-nowrap p-2">{linha.recebidoEm?.slice(0, 10) ?? '—'}</td>
+                    <td className="max-w-xs truncate p-2" title={linha.escopo ?? ''}>{linha.escopo ?? '—'}</td>
+                    <td className="p-2">
+                      {linha.pronto ? (
+                        <span className="text-green-600">{t('linhaPronto')}</span>
+                      ) : (
+                        <span className="text-amber-600">
+                          {t('linhaIncompleto')}: {linha.faltando.join(', ')}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-muted-foreground">{t('mysqlEmailsRodape')}</p>
         </CardContent>
       </Card>
       <Card>

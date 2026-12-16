@@ -14,3 +14,4 @@ test-results/
 .impeccable/*
 !.impeccable/critique/
 .worktrees/
+.env

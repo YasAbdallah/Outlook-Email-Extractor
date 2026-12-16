@@ -1,4 +1,14 @@
-import type { ChamadoFustRecord } from '@/controle-fust/types';
+import { CHAMADO_FUST_STATUS_DEFAULT, type ChamadoFustRecord } from '@/controle-fust/types';
+import type { EmailRecord } from '@/shared/types';
+import {
+  tituloControle,
+  valorEscola,
+  valorFalha,
+  valorInc,
+  valorInep,
+  valorMunicipio,
+  valorUf,
+} from '@/dashboard/controle-fust/campos';
 
 /**
  * Exportação dos chamados do Controle FUST para o MySQL do projeto
@@ -127,5 +137,94 @@ export function chamadosToMysqlDump(
     sql: `${cabecalho}${blocoInep}\n${blocoChamados}\n${rodape}`,
     exportados: validos.length,
     ignorados,
+  };
+}
+
+/**
+ * Mapeia um e-mail da aba E-mails para a linha de chamado do schema
+ * (mesmas REGRAS DE EXTRAÇÃO do Controle FUST — `campos.ts`): INC do
+ * assunto/corpo → numero_chamado_vivo; INEP → cadastro; escola do assunto
+ * ("… INEP <código> - <escola> - ID <n> …"); UF/município só de atributos
+ * do perfil; descrição da falha → descricao_problema. E-mails sem INC não
+ * são chamados e ficam fora do dump (contados como ignorados).
+ */
+export function emailParaLinhaChamado(email: EmailRecord): ChamadoFustRecord {
+  return {
+    id: email.id,
+    numeroChamadoVivo: valorInc(email) ?? '',
+    inep: valorInep(email),
+    escola: valorEscola(email),
+    uf: valorUf(email),
+    municipio: valorMunicipio(email),
+    dataVivo: email.receivedAt ?? email.sentAt,
+    escopo: valorFalha(email),
+    statusCodigo: CHAMADO_FUST_STATUS_DEFAULT,
+    createdAt: email.createdAt,
+    updatedAt: email.updatedAt,
+  };
+}
+
+/** Dump SQL a partir dos e-mails da aba E-mails (mesmas regras do chamados). */
+export function emailsToMysqlDump(
+  emails: readonly EmailRecord[],
+  geradoEm: string = new Date().toISOString(),
+): MysqlDump {
+  return chamadosToMysqlDump(
+    emails.map((email) => emailParaLinhaChamado(email)),
+    geradoEm,
+  );
+}
+
+/** Linha da visão estruturada ("prontos para a exportação"). */
+export interface LinhaEstruturada {
+  emailId: string;
+  titulo: string;
+  numeroChamadoVivo: string;
+  inep: string | null;
+  escola: string | null;
+  uf: string | null;
+  municipio: string | null;
+  recebidoEm: string | null;
+  escopo: string | null;
+  /** Exportável agora (nada faltando para o schema NOT NULL). */
+  pronto: boolean;
+  /** Campos ausentes que impedem o INSERT (rótulos em pt-BR). */
+  faltando: string[];
+}
+
+export interface EstruturaExportacao {
+  linhas: LinhaEstruturada[];
+  prontos: number;
+  incompletos: number;
+}
+
+/** Visão estruturada dos e-mails → linhas do banco (o que o .sql conterá). */
+export function estruturaExportacaoMysql(emails: readonly EmailRecord[]): EstruturaExportacao {
+  const linhas = emails.map((email) => {
+    const chamado = emailParaLinhaChamado(email);
+    const faltando: string[] = [];
+    if (!chamado.numeroChamadoVivo.trim()) faltando.push('Nº chamado (INC)');
+    if (!chamado.inep?.trim()) faltando.push('INEP');
+    if (!chamado.escola?.trim()) faltando.push('Escola');
+    if (!chamado.uf?.trim()) faltando.push('UF');
+    if (!chamado.municipio?.trim()) faltando.push('Município');
+    return {
+      emailId: email.id,
+      titulo: tituloControle(email),
+      numeroChamadoVivo: chamado.numeroChamadoVivo,
+      inep: chamado.inep,
+      escola: chamado.escola,
+      uf: chamado.uf,
+      municipio: chamado.municipio,
+      recebidoEm: email.receivedAt ?? email.sentAt,
+      escopo: chamado.escopo,
+      pronto: faltando.length === 0,
+      faltando,
+    };
+  });
+  return {
+    linhas,
+    prontos: linhas.filter((linha) => linha.pronto).length,
+    incompletos: linhas.length - linhas.filter((linha) => linha.pronto).length,
   };
 }

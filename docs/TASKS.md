@@ -225,3 +225,21 @@ prontos, mas a validaÃ§Ã£o em produÃ§Ã£o permanece pendente --- veja
   repository-chamado.ts listarTodos() · pages.tsx (botão) · i18n/messages.ts.
 - Verificação: 279 testes unitários + 4 E2E verdes (npm run check + playwright).
 
+
+## E-mails ? MySQL + visão estruturada — 2026-12-16
+
+- Novo card 'E-mails ? MySQL (projeto_fust)' na aba Exportação/Backup: TABELA com
+  a visão estruturada (título CHAMADO - INC, INEP, escola, recebido em, descrição
+  da falha, situação Pronto/Incompleto + campos faltantes) e botão 'Exportar
+  e-mails para SQL'.
+- Mapeamento com as MESMAS regras de extração (campos.ts): INC/INEP/falha de
+  assunto/corpo/atributos; escola do assunto (entre 'INEP <código> -' e '- ID');
+  UF/município só de atributos do perfil (não constam no e-mail).
+- emailsToMysqlDump = chamadosToMysqlDump das linhas mapeadas (dump idêntico e
+  testado). E-mail sem INC não é chamado: ignorado e contado.
+- Arquivos: campos.ts (valorEscola/valorUf/valorMunicipio) · export/mysql.ts
+  (emailParaLinhaChamado, emailsToMysqlDump, estruturaExportacaoMysql) ·
+  pages.tsx · i18n/messages.ts · tests/export-mysql.test.ts.
+- .env adicionado ao .gitignore (segredos nunca no repositório — AGENTS.md).
+- Verificação: 286 testes unitários + 4 E2E verdes.
+
