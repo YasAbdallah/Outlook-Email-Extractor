@@ -194,6 +194,14 @@ prontos, mas a valida√ß√£o em produ√ß√£o permanece pendente --- veja
 -   [x] Preparar guia de instala√ß√£o e uso (`USER_GUIDE.md`) e wiki naveg√°vel
     (`docs/wiki/`), publicada em `dist/wiki/` e acess√≠vel pelo popup/painel.
 
+## 9. Controle FUST ‚Äî banco de dados
+
+-   [x] Instanciar o banco `projeto_fust` em Docker (`mysql:8.0`): schema de
+    `02_schema_projeto_fust.sql` (c√≥pia com patch m√≠nimo de 3 FKs, erro 3823
+    do MySQL 8.0, ver `controle-fust-banco.md`) e carga da tabela `inep` a
+    partir de `escolas.csv` (100.000 escolas, apenas nas colunas existentes
+    da tabela). Instru√ß√µes em `controle-fust-banco.md`.
+
 ## Comandos executados na implementa√ß√£o
 
 -   `npm install --no-audit --no-fund` --- depend√™ncias instaladas e lockfile gerado.
@@ -201,3 +209,19 @@ prontos, mas a valida√ß√£o em produ√ß√£o permanece pendente --- veja
 -   `npx playwright test` --- 4 testes E2E (popup, painel, configura√ß√£o e wiki): **sucesso**.
 -   `npm audit --omit=dev --audit-level=high` --- 0 vulnerabilidades.
 -   `node scripts/generate-icons.mjs` --- √≠cones PNG 16/32/48/128 gerados.
+
+## ExportaÁ„o para MySQL (Controle FUST ? projeto_fust) ó 2026-12-16
+
+- Novo bot„o 'MySQL (.sql)' no container 'ExportaÁ„o personalizada (dados extraÌdos)'
+  (aba ExportaÁ„o/Backup). Gera script fiel ao schema docs/formulario_controle/
+  02_schema_projeto_fust.sql: INSERT em 'inep' (cadastro, deduplicado) antes de
+  'chamados', id_inep via subselect, ON DUPLICATE KEY UPDATE nas chaves ˙nicas
+  (import idempotente), escapamento SQL (aspas/backslash), data_vivo = data ISO,
+  descricao_problema = descriÁ„o da falha.
+- Chamado sem cadastro INEP completo (colunas NOT NULL + CHECK uf) È ignorado e
+  contado ó nunca gera INSERT inv·lido. inep.endereco vai '' (n„o capturado;
+  complementar no banco). Nenhum dado sai da m·quina (arquivo .sql local).
+- Arquivos: src/export/mysql.ts (puro) ∑ tests/unit/export-mysql.test.ts ∑
+  repository-chamado.ts listarTodos() ∑ pages.tsx (bot„o) ∑ i18n/messages.ts.
+- VerificaÁ„o: 279 testes unit·rios + 4 E2E verdes (npm run check + playwright).
+
