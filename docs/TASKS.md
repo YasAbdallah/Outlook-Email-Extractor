@@ -194,6 +194,14 @@ prontos, mas a validação em produção permanece pendente --- veja
 -   [x] Preparar guia de instalação e uso (`USER_GUIDE.md`) e wiki navegável
     (`docs/wiki/`), publicada em `dist/wiki/` e acessível pelo popup/painel.
 
+## 9. Controle FUST — banco de dados
+
+-   [x] Instanciar o banco `projeto_fust` em Docker (`mysql:8.0`): schema de
+    `02_schema_projeto_fust.sql` (cópia com patch mínimo de 3 FKs, erro 3823
+    do MySQL 8.0, ver `controle-fust-banco.md`) e carga da tabela `inep` a
+    partir de `escolas.csv` (100.000 escolas, apenas nas colunas existentes
+    da tabela). Instruções em `controle-fust-banco.md`.
+
 ## Comandos executados na implementação
 
 -   `npm install --no-audit --no-fund` --- dependências instaladas e lockfile gerado.
