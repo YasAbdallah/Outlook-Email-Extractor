@@ -1,8 +1,8 @@
 -- ============================================================
--- Inicializacao: schema do Controle FUST + carga da tabela inep
--- O schema e o arquivo documentado, sem modificacao:
---   /data/02_schema_projeto_fust.sql (montado de docs/formulario_controle)
--- Carga: /data/escolas.csv (UTF-8 com BOM, CRLF)
+-- Carga inicial da tabela inep a partir de escolas.csv
+-- (executado DEPOIS de 01-schema.sql, na primeira inicializacao)
+-- Fonte: /data/escolas.csv (docs/formulario_controle/escolas.csv,
+--   UTF-8 com BOM, CRLF)
 -- Colunas do CSV: Restricao de Atendimento, Escola, Codigo INEP, UF,
 --   Municipio, Categoria Administrativa, Endereco, Telefone,
 --   Dependencia Administrativa
@@ -10,8 +10,6 @@
 --   Restricao, Categoria Administrativa, Telefone e Dependencia
 --   Administrativa sao descartadas (nenhuma coluna nova na tabela).
 -- ============================================================
-SOURCE /data/02_schema_projeto_fust.sql;
-
 USE projeto_fust;
 
 LOAD DATA INFILE '/data/escolas.csv'
