@@ -102,6 +102,38 @@ export function valorFalha(email: EmailRecord): string | null {
 }
 
 /**
+ * ESCOPO pela fonte DEFINITIVA (decisão do responsável, 16/12/2026): o campo
+ * extraído pelo perfil — O MESMO "Descrição da falha" exibido no modal da aba
+ * E-mail — vindo das EXECUÇÕES de extração (`ExtractionRun.results`), por
+ * LABEL primeiro (o rótulo visível no modal) e depois pela chave. NÃO há
+ * fallback para o corpo: sem o campo extraído, o ESCOPO fica manual.
+ */
+export function valorFalhaDeCampos(
+  campos: ReadonlyArray<{ key: string; label: string; value: string | null }>,
+): string | null {
+  const util = (campo: { value: string | null }): boolean =>
+    typeof campo.value === 'string' && campo.value.trim().length > 0;
+  const rotuloDaFalha = /descri[çc][ãa]o\s+da\s+falha/i;
+  // 1. rótulo exato "Descrição da falha" (o campo do modal da aba E-mail);
+  for (const campo of campos) {
+    if (rotuloDaFalha.test(campo.label) && util(campo)) return campo.value!.trim();
+  }
+  // 2. rótulo/chave contendo "falha";
+  for (const campo of campos) {
+    if ((rotuloDaFalha.test(campo.key) || /falha/i.test(campo.label) || /falha/i.test(campo.key)) && util(campo)) {
+      return campo.value!.trim();
+    }
+  }
+  // 3. rótulo/chave contendo "descri" (variação do perfil).
+  for (const campo of campos) {
+    if ((/descri/i.test(campo.label) || /descri/i.test(campo.key)) && util(campo)) {
+      return campo.value!.trim();
+    }
+  }
+  return null;
+}
+
+/**
  * Rótulos que abrem a seção da descrição da falha. Sem âncora de início de
  * linha: o corpo extraído do painel pode vir em LINHA ÚNICA (tudo colado).
  * A fronteira exige separador antes do rótulo para não casar no meio de
