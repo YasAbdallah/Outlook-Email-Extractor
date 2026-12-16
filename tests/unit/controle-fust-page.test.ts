@@ -74,17 +74,34 @@ describe('useControleFustStore — abrir (idempotência percebida pela UI)', () 
     expect(await contar('historicoStatusChamado')).toBe(0);
   });
 
-  it('email sem dados extraídos → rascunho vazio; com atributos de falha/chamado → ESCOPO e nº pré-preenchidos', () => {
+  it('email sem dados extraídos → rascunho vazio; atributos de INC/INEP/falha pré-preenchem nº, INEP e ESCOPO', () => {
     const vazio = baselineDoEmail(makeEmail({ attributes: { cor: 'azul' } }));
     expect(vazio.numeroChamadoVivo).toBe('');
+    expect(vazio.inep).toBe('');
     expect(vazio.escopo).toBe('');
 
     const email = makeEmail({
-      attributes: { 'Descrição da Falha': 'Sem sincronização', 'Número do Chamado': 'INC-9', cor: 'azul' },
+      attributes: {
+        'Descrição da Falha': 'Sem sincronização',
+        'Número do INC': '10657587',
+        INEP: '00012345',
+        cor: 'azul',
+      },
     });
     const baseline = baselineDoEmail(email);
-    expect(baseline.escopo).toBe('Sem sincronização'); // case-insensitive, acentos inclusos
-    expect(baseline.numeroChamadoVivo).toBe('INC-9');
+    expect(baseline.escopo).toBe('Sem sincronização'); // chave "falha" — decisão 15/12/2026
+    expect(baseline.numeroChamadoVivo).toBe('INC10657587'); // chave "inc" + dígitos → prefixa INC
+    expect(baseline.inep).toBe('00012345'); // 8 dígitos → pré-preenchido
+
+    // INEP extraído fora do formato (≠ 8 dígitos) fica manual — não grava dado inválido.
+    const inepRuim = baselineDoEmail(makeEmail({ attributes: { INEP: '0001234' } }));
+    expect(inepRuim.inep).toBe('');
+
+    // INC completo dentro do valor (independe da chave), com normalização de hífen.
+    const porValor = baselineDoEmail(makeEmail({ attributes: { detalhe: 'CHAMADO - INC10657587' } }));
+    expect(porValor.numeroChamadoVivo).toBe('INC10657587');
+    const porHifen = baselineDoEmail(makeEmail({ attributes: { registro: 'INC-9' } }));
+    expect(porHifen.numeroChamadoVivo).toBe('INC9');
     expect(extrairValorPorChave(email, /inexistente/i)).toBeNull();
   });
 
@@ -328,5 +345,36 @@ describe('filterAndSortControles — lista (pesquisa + filtros combináveis + or
   it('ordenação por status segue a ordem do domínio (e-mails sem controle ao final)', () => {
     const lista = filterAndSortControles(emails, controlesPorEmail, { ...filtrosBase(), sortKey: 'status', sortDir: 'asc' });
     expect(lista.map((email) => email.id)).toEqual([pendente.id, andamento.id, semControle.id]);
+  });
+
+  it('e-mails com status `ignored` não aparecem na listagem (decisão 15/12/2026)', () => {
+    const ignorado = makeEmail({
+      subject: 'Ignorado pelo sistema',
+      status: 'ignored',
+      receivedAt: '2026-01-30T10:00:00.000Z',
+      sourceMessageId: 'msg-ig1',
+      identityKey: 'msg:msg-ig1',
+    });
+    const lista = filterAndSortControles([pendente, ignorado, andamento], controlesPorEmail, filtrosBase());
+    expect(lista.map((email) => email.id)).toEqual([andamento.id, pendente.id]); // ignorado fora, ordem de recebimento desc
+  });
+
+  it('título exibido = INC + INEP derivados do extraído; pesquisa encontra por INC e por INEP', () => {
+    const comInc = makeEmail({
+      subject: 'Assunto irrelevante para a lista',
+      attributes: { 'Número do INC': '10657587', INEP: '00012345' },
+      receivedAt: '2026-01-15T10:00:00.000Z',
+      sourceMessageId: 'msg-inc1',
+      identityKey: 'msg:msg-inc1',
+    });
+    const mapaVazio = new Map<string, never>();
+
+    // Pesquisa acha pelo INC e pelo INPE — o título derivado entra na busca.
+    expect(filterAndSortControles([comInc], mapaVazio, { ...filtrosBase(), search: 'INC10657587' })).toHaveLength(1);
+    expect(filterAndSortControles([comInc], mapaVazio, { ...filtrosBase(), search: '00012345' })).toHaveLength(1);
+    // Sem INC/INEP no e-mail: fallback para o assunto do e-mail.
+    expect(filterAndSortControles([pendente], mapaVazio, { ...filtrosBase(), search: 'Chamado A' })).toHaveLength(1);
+    // E-mail ignorado com INC/INEP segue fora da lista.
+    expect(filterAndSortControles([{ ...comInc, status: 'ignored' } as never], mapaVazio, filtrosBase())).toHaveLength(0);
   });
 });

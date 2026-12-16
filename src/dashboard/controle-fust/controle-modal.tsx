@@ -17,6 +17,7 @@ import { useT } from '@/ui/store';
 import type { ControleFustStatus } from '@/controle-fust/types';
 import type { EmailRecord } from '@/shared/types';
 import { statusControleLabelKeys } from './controle-status';
+import { tituloControle } from './campos';
 import { useControleFustStore } from './use-controle';
 
 /**
@@ -105,7 +106,7 @@ export function ControleFustModal({ email, onClose }: { email: EmailRecord; onCl
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
-                <ReadOnly label={t('titulo')} value={email.subject ?? '—'} />
+                <ReadOnly label={t('titulo')} value={tituloControle(email) || '—'} />
                 <ReadOnly label={t('receivedAt')} value={formatDate(email.receivedAt ?? email.sentAt)} />
               </div>
               {!comChamado ? (

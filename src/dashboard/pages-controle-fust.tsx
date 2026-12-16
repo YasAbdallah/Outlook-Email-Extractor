@@ -13,6 +13,7 @@ import {
 import { useUiStore, useT } from '@/ui/store';
 import type { EmailRecord } from '@/shared/types';
 import { filterAndSortControles, type ControleFustFilterState } from './controle-fust/controle-filters';
+import { tituloControle } from './controle-fust/campos';
 import { statusControleLabelKeys, statusControleTone } from './controle-fust/controle-status';
 import { ControleFustModal } from './controle-fust/controle-modal';
 import { useControleFustStore } from './controle-fust/use-controle';
@@ -200,7 +201,7 @@ export function ControleFustPage() {
                       onClick={() => selecionar(email)}
                       title={t('view')}
                     >
-                      <td className="max-w-64 truncate p-3">{email.subject ?? '—'}</td>
+                      <td className="max-w-64 truncate p-3">{tituloControle(email) || '—'}</td>
                       <td className="p-3">{formatDate(email.receivedAt ?? email.sentAt)}</td>
                       <td className="p-3">
                         {controle ? (

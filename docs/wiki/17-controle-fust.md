@@ -20,9 +20,13 @@ sempre uma ação explícita sua, no modal.
 
 A lista mostra somente três colunas, conforme a especificação:
 
-- **Título** — extraído do e-mail original (somente leitura; o formulário nunca o sobrescreve);
+- **Título** — derivado dos dados extraídos: **INC + INEP** (ex.: `INC10657587 · INEP 00012345`);
+  sem INC/INEP, cai para o assunto do e-mail. O e-mail original continua intocado —
+  a derivação é só de exibição (decisão do responsável, 15/12/2026);
 - **Recebido em** — data/hora de recebimento do e-mail;
-- **Status** — o status manual do Controle FUST (badge colorido).
+- **Status** — o status manual do Controle FUST (badge colorido);
+- **E-mails ignorados** (status `ignored`) **não aparecem na lista** — sem dados úteis
+  para controle, seriam ruído (decisão do responsável, 15/12/2026).
 
 Ferramentas da lista:
 
@@ -55,17 +59,18 @@ leitura; campos que **você edita** aparecem como formulário.
 ### 1. Identificação
 
 - **Título** e **Recebido em** — do e-mail original (somente leitura);
-- **Nº CHAMADO VIVO** — pré-preenchido quando o e-mail extraído traz o número
-  (heurística sobre os dados extraídos); editável;
-- **INEP** — texto de **exatamente 8 caracteres** com hint visível; **zeros à esquerda
+- **Nº CHAMADO VIVO** — pré-preenchido com o **INC** extraído do e-mail (o nº do chamado
+  VIVO é o INC — decisão do responsável, 15/12/2026); editável;
+- **INEP** — pré-preenchido quando o extraído tem exatamente **8 dígitos**; texto de
+  **exatamente 8 caracteres** com hint visível; **zeros à esquerda
   são preservados** (`00012345`). O código é aceito como texto — não é convertido em
   número. Formatos com 7 ou 9 caracteres são rejeitados antes de gravar, com erro
   visível no campo;
 - **ESCOLA**, **UF** (2 letras) e **MUNICÍPIO** — informados manualmente nesta fase
   (não há cadastro de escolas local; quando existir, serão preenchidos pelo INEP);
 - **DATA VIVO** — seletor de data;
-- **ESCOPO** — descrição da falha; pré-preenchido com o texto extraído do e-mail quando
-  o padrão é reconhecido; editável.
+- **ESCOPO** — descrição da falha; pré-preenchido com a **descrição de falha** extraída
+  (chave "falha"; "descrição" como fallback — decisão do responsável, 15/12/2026); editável.
 
 ### 2. Status do controle
 

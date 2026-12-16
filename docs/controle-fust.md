@@ -89,3 +89,14 @@ Demais critérios ficam para os próximos planos — RAT/parceiros/visitas/AP/PA
    - **ESCOPO pré-preenchido por heurística na UI** (pass-through): a heurística vive na camada de UI; o use-case recebe o texto já resolvido.
    - **Paginação client-side** da lista de controles: suficiente para o volume local do IndexedDB.
    - **Wiring do `abrir` sem `reposChamadosFust`** (deliberado): `AbrirControleFustUseCase` recebe apenas o repositório de controles — garantia **estrutural** de que abrir nunca toca chamados; o compilador impõe a regra da Spec §2.1.
+
+## Decisões do responsável — ajustes de uso (15/12/2026, branch `feature/controle-fust-ajustes`)
+
+Aplicadas em `src/dashboard/controle-fust/campos.ts` (fonte única das heurísticas) com testes em `tests/unit/controle-fust-page.test.ts`:
+
+1. **E-mails com status `ignored` não aparecem na listagem** da aba — sem dados úteis para controle, seriam ruído (o store `emails` segue intocado; a exclusão é só de exibição).
+2. **Título exibido (lista e modal) = INC + INEP** derivados do extraído (ex.: `INC10657587 · INEP 00012345`); sem INC/INEP, fallback para o assunto do e-mail. Substitui o §5 da spec ("título extraído do e-mail") por decisão do responsável — o e-mail original continua intocado.
+3. **Nº CHAMADO VIVO = INC** extraído (valor com código completo, ex.: dentro de `CHAMADO - INC10657587`, ou chave "inc" com ≥ 5 dígitos, sempre normalizado para `INC<dígitos>`). A heurística anterior procurava chaves "chamado/ticket/protocolo".
+4. **ESCOPO = descrição de falha** extraída (chave "falha"; "descrição" só como fallback; "problema/ocorrência" saíram da heurística).
+5. **INEP pré-preenchido** quando o extraído tem exatamente 8 dígitos; fora disso fica manual (não grava dado inválido).
+6. A busca por título da lista pesquisa o **título derivado** — encontra por INC e por INEP além do assunto.

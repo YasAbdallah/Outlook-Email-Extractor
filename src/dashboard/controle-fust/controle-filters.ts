@@ -4,11 +4,15 @@ import {
   type ControleFustStatus,
 } from '@/controle-fust/types';
 import type { EmailRecord } from '@/shared/types';
+import { tituloControle } from './campos';
 
 /**
  * Filtros da lista do Controle FUST — padrão de `src/dashboard/email-filters.ts`:
  * pesquisa por título + filtro por status do controle + período de recebimento,
  * combináveis, com ordenação determinística (desempate por id).
+ *
+ * E-mails com status `ignored` não aparecem na listagem (decisão do responsável,
+ * 15/12/2026): sem dados úteis para controle, seriam ruído na aba.
  */
 export type ControleFustSortKey = 'subject' | 'receivedAt' | 'status';
 
@@ -24,7 +28,9 @@ export interface ControleFustFilterState {
 }
 
 function titulo(email: EmailRecord): string {
-  return email.subject ?? '';
+  // Título exibido = INC + INEP derivados do extraído; fallback: assunto
+  // (decisão do responsável, 15/12/2026 — a spec original dizia assunto).
+  return tituloControle(email);
 }
 
 function sortValue(email: EmailRecord, key: ControleFustSortKey, controlesPorEmail: ReadonlyMap<string, ControleFustRecord>): string {
@@ -50,6 +56,9 @@ export function filterAndSortControles(
 ): EmailRecord[] {
   const term = filters.search.trim().toLocaleLowerCase('pt-BR');
   const filtered = emails.filter((email) => {
+    // E-mails ignorados (status `ignored`) não entram na aba: não são objetos
+    // de controle (decisão do responsável, 15/12/2026).
+    if (email.status === 'ignored') return false;
     const controle = controlesPorEmail.get(email.id);
     if (filters.status !== 'all' && controle?.statusCodigo !== filters.status) return false;
     if (filters.dateFrom || filters.dateTo) {
