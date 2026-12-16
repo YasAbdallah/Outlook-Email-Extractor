@@ -101,9 +101,14 @@ export function valorFalha(email: EmailRecord): string | null {
   return descricaoFalhaNoCorpo(corpoTexto(email));
 }
 
-/** Rótulos (no início de linha) que abrem a seção da descrição da falha. */
+/**
+ * Rótulos que abrem a seção da descrição da falha. Sem âncora de início de
+ * linha: o corpo extraído do painel pode vir em LINHA ÚNICA (tudo colado).
+ * A fronteira exige separador antes do rótulo para não casar no meio de
+ * palavras ("manutenção" contém "nenhum" rótulo; "sem falha:" não abre).
+ */
 const ROTULO_FALHA =
-  /^[ \t]*(?:descri[çc][ãa]o(?:\s+da\s+falha)?|falha|problema|ocorr[êe]ncia)[ \t]*[:-][ \t]*/im;
+  /(?:^|[\n\t ])(?:descri[çc][ãa]o(?:\s+da\s+falha)?|falha|problema|ocorr[êe]ncia)[ \t]*[:-][ \t]*/i;
 
 /** Linha CURTA que abre outra seção rotulada do formulário do NOC
  * ("Escola: …", "Status: …"). Linhas longas com ":" são texto corrido da
@@ -118,9 +123,29 @@ function descricaoFalhaNoCorpo(corpo: string): string | null {
   const resto = semAssinatura.slice(rotulo.index + rotulo[0].length);
   // A descrição pode ocupar várias linhas: corta na PRÓXIMA seção rotulada
   // ("Escola: …", "Status: …") — não no primeiro parágrafo.
-  const corte = resto.search(ROTULO_OUTRA_SECAO);
-  const bruto = (corte >= 0 ? resto.slice(0, corte) : resto).trim();
+  let fim = resto.search(ROTULO_OUTRA_SECAO);
+  // Corpo em LINHA ÚNICA (sem \n): corta em fronteira de frase seguida de
+  // rótulo ("… conectado. Status: em atendimento") — mantém a pontuação.
+  if (fim < 0) {
+    const corteFrase = resto.search(/[.;:!?]\s+[A-Za-zÀ-ÿ][^\n:]{1,38}:\s/i);
+    if (corteFrase >= 0) fim = corteFrase + 1;
+  }
+  const bruto = (fim >= 0 ? resto.slice(0, fim) : resto).trim();
   return stripUiButtonText(bruto) || null;
+}
+
+/** Diagnóstico do preenchimento do ESCOPO (log do dashboard — dado real do usuário). */
+export function diagnosticoEscopo(email: EmailRecord): {
+  temCorpo: boolean;
+  temRotulo: boolean;
+  extraido: string | null;
+} {
+  const corpo = corpoTexto(email);
+  return {
+    temCorpo: corpo.length > 0,
+    temRotulo: corpo.length > 0 && ROTULO_FALHA.test(corpo),
+    extraido: valorFalha(email),
+  };
 }
 
 /**

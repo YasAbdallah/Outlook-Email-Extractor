@@ -9,7 +9,7 @@ import {
   type HistoricoStatusChamadoRecord,
 } from '@/controle-fust/types';
 import { services } from '@/services';
-import { valorFalha, valorInc, valorInep } from './campos';
+import { diagnosticoEscopo, valorFalha, valorInc, valorInep } from './campos';
 import type { EmailRecord } from '@/shared/types';
 
 /**
@@ -82,7 +82,7 @@ export function extrairValorPorChave(email: EmailRecord, padrao: RegExp): string
  * - ESCOPO = descrição de falha extraída (chave "falha"; "descrição" como fallback).
  */
 export function baselineDoEmail(email: EmailRecord): ChamadoDraft {
-  return {
+  const draft: ChamadoDraft = {
     numeroChamadoVivo: valorInc(email) ?? '',
     inep: valorInep(email) ?? '',
     escola: '',
@@ -91,6 +91,13 @@ export function baselineDoEmail(email: EmailRecord): ChamadoDraft {
     dataVivo: '',
     escopo: valorFalha(email) ?? '',
   };
+  // Diagnóstico com dado REAL: se o ESCOPO vier errado/vazio, o console do
+  // dashboard mostra o que o corpo do registro continha.
+  const diag = diagnosticoEscopo(email);
+  console.info(
+    `[OEE] controle-fust · rascunho · escopo: ${diag.extraido ? `extraído (${diag.extraido.length} car.)` : 'manual (vazio)'} · corpo do registro: ${diag.temCorpo ? 'sim' : 'NÃO GRAVADO'} · rótulo "Descrição da falha": ${diag.temRotulo ? 'encontrado' : 'não encontrado'}`,
+  );
+  return draft;
 }
 
 const RASCUNHO_VAZIO: ChamadoDraft = baselineDoEmail({ attributes: {} } as EmailRecord);

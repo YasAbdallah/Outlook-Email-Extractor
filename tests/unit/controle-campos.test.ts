@@ -110,6 +110,17 @@ describe('valorFalha (ESCOPO = APENAS a descrição da falha)', () => {
     expect(valorFalha(email)).toBe('FW Down.\nEquipamento sem conexão.');
   });
 
+  it('corpo em LINHA ÚNICA (painel): rótulo no meio do texto, corte na seção seguinte', () => {
+    const email = makeEmail({
+      attributes: {},
+      normalizedBodyText:
+        'MANUTENÇÃO - SPREAD INEP: 24296317 Escola: CMEI X Descrição da falha: FW Down, favor verificar infra, bem como se o equipamento está ligado/conectado. Status: em atendimento',
+    });
+    expect(valorFalha(email)).toBe(
+      'FW Down, favor verificar infra, bem como se o equipamento está ligado/conectado.',
+    );
+  });
+
   it('sem rótulo de falha no corpo → null (campo fica MANUAL, não inventa dado)', () => {
     const email = makeEmail({
       attributes: {},
