@@ -75,7 +75,14 @@ describe('useControleFustStore — abrir (idempotência percebida pela UI)', () 
   });
 
   it('email sem dados extraídos → rascunho vazio; atributos de INC/INEP/falha pré-preenchem nº, INEP e ESCOPO', () => {
-    const vazio = baselineDoEmail(makeEmail({ attributes: { cor: 'azul' } }));
+    const vazio = baselineDoEmail(
+      makeEmail({
+        attributes: { cor: 'azul' },
+        subject: 'Assunto sem código',
+        originalBodyText: null,
+        normalizedBodyText: null,
+      }),
+    );
     expect(vazio.numeroChamadoVivo).toBe('');
     expect(vazio.inep).toBe('');
     expect(vazio.escopo).toBe('');

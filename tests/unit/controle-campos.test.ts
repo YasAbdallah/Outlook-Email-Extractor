@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest';
+import { makeEmail } from '../helpers';
+import {
+  tituloControle,
+  valorFalha,
+  valorInc,
+  valorInep,
+} from '@/dashboard/controle-fust/campos';
+import { stripUiButtonText } from '@/shared/utils/text';
+
+/**
+ * Campos derivados da aba Controle FUST — decisões do responsável
+ * (16/12/2026): título = "CHAMADO - INC…"; escopo = descrição da falha
+ * (primeiro parágrafo do corpo), NÃO o corpo completo.
+ */
+
+const ASSUNTO_REAL =
+  'MANUTENÇÃO - SPREAD - INEP 24296317 - CMEI JOANITA ARRUDA CAMARA - ID 2149062 - CHAMADO INC10723129Resumir este email';
+const CORPO_REAL =
+  'FW Down, favor verificar infra, bem como se o equipamento está ligado/conectado.\n\nAtenciosamente,\nNOC Vivo';
+
+describe('valorInc (nº do chamado VIVO)', () => {
+  it('extrai do ASSUNTO quando o perfil não produz campo "inc"', () => {
+    const email = makeEmail({ subject: ASSUNTO_REAL, attributes: {} });
+    expect(valorInc(email)).toBe('INC10723129');
+  });
+
+  it('extrai do CORPO como fallback do assunto', () => {
+    const email = makeEmail({
+      subject: null,
+      attributes: {},
+      originalBodyText: 'Chamado INC9876543 aberto.',
+      normalizedBodyText: 'Chamado INC9876543 aberto.',
+    });
+    expect(valorInc(email)).toBe('INC9876543');
+  });
+
+  it('prioriza o atributo com o código completo', () => {
+    const email = makeEmail({
+      subject: ASSUNTO_REAL,
+      attributes: { 'dados chamado': 'CHAMADO - INC10657587' },
+    });
+    expect(valorInc(email)).toBe('INC10657587');
+  });
+
+  it('aceita chave "inc" com valor numérico (≥ 5 dígitos)', () => {
+    const email = makeEmail({ subject: null, attributes: { INC: '10657587' } });
+    expect(valorInc(email)).toBe('INC10657587');
+  });
+
+  it('sem INC em nenhuma fonte → null', () => {
+    expect(
+      valorInc(
+        makeEmail({
+          subject: 'Assunto qualquer',
+          attributes: {},
+          originalBodyText: null,
+          normalizedBodyText: null,
+        }),
+      ),
+    ).toBeNull();
+  });
+});
+
+describe('valorInep', () => {
+  it('extrai do assunto (8 dígitos)', () => {
+    const email = makeEmail({ subject: ASSUNTO_REAL, attributes: {} });
+    expect(valorInep(email)).toBe('24296317');
+  });
+
+  it('aceita separador ":" ou "-"', () => {
+    expect(valorInep(makeEmail({ subject: 'Chamado INEP-12345678', attributes: {} }))).toBe('12345678');
+  });
+
+  it('fora de 8 dígitos → null (campo fica manual)', () => {
+    expect(valorInep(makeEmail({ subject: 'INEP 12345', attributes: {} }))).toBeNull();
+  });
+
+  it('prioriza atributo com chave "inep" e valor de 8 dígitos', () => {
+    expect(valorInep(makeEmail({ attributes: { 'INEP escola': '24296317' } }))).toBe('24296317');
+  });
+});
+
+describe('valorFalha (ESCOPO = descrição da falha, não o corpo completo)', () => {
+  it('extrai o PRIMEIRO PARÁGRAFO do corpo', () => {
+    const email = makeEmail({ attributes: {}, normalizedBodyText: CORPO_REAL });
+    expect(valorFalha(email)).toBe('FW Down, favor verificar infra, bem como se o equipamento está ligado/conectado.');
+  });
+
+  it('prioriza o atributo de falha do perfil', () => {
+    const email = makeEmail({
+      attributes: { 'descrição da falha': 'Falha de link' },
+      normalizedBodyText: CORPO_REAL,
+    });
+    expect(valorFalha(email)).toBe('Falha de link');
+  });
+
+  it('sem corpo e sem atributos → null', () => {
+    expect(
+      valorFalha(
+        makeEmail({ attributes: {}, originalBodyText: null, normalizedBodyText: null }),
+      ),
+    ).toBeNull();
+  });
+});
+
+describe('tituloControle (formato CHAMADO - INC…)', () => {
+  it('com INC: "CHAMADO - INC10723129"', () => {
+    expect(tituloControle(makeEmail({ subject: ASSUNTO_REAL, attributes: {} }))).toBe('CHAMADO - INC10723129');
+  });
+
+  it('sem INC, com INEP: "INEP 24296317"', () => {
+    expect(
+      tituloControle(
+        makeEmail({
+          subject: 'INEP 24296317 aberto',
+          attributes: {},
+          originalBodyText: null,
+          normalizedBodyText: null,
+        }),
+      ),
+    ).toBe('INEP 24296317');
+  });
+
+  it('sem INC/INEP: assunto saneado (sem o botão da IA colado)', () => {
+    expect(
+      tituloControle(
+        makeEmail({
+          subject: 'Assunto  Resumir este email',
+          attributes: {},
+          originalBodyText: null,
+          normalizedBodyText: null,
+        }),
+      ),
+    ).toBe('Assunto');
+  });
+});
+
+describe('stripUiButtonText (saneamento na origem do assunto)', () => {
+  it('remove o rótulo COLADO ao conteúdo', () => {
+    expect(stripUiButtonText('INC10723129Resumir este email')).toBe('INC10723129');
+  });
+
+  it('remove em qualquer posição e normaliza espaços', () => {
+    expect(stripUiButtonText(' Assunto   Resumir este email  ')).toBe('Assunto');
+  });
+
+  it('aceita variante em inglês e "e-mail" com hífen', () => {
+    expect(stripUiButtonText('xSummarize this email')).toBe('x');
+    expect(stripUiButtonText('yResumir este e-mail')).toBe('y');
+  });
+});

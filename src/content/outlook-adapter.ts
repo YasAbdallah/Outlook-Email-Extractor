@@ -2,7 +2,7 @@ import { allMatching, DEFAULT_SELECTORS, firstMatching, type SelectorSet } from 
 import { SUPPORTED_OUTLOOK_HOSTS } from '@/shared/constants';
 import type { DetectedEmailCandidate, ScanDiagnostics } from '@/shared/types';
 import { withIdentity } from '@/shared/utils/identity';
-import { safeText, sanitizeDisplayName } from '@/shared/utils/text';
+import { safeText, sanitizeDisplayName, stripUiButtonText } from '@/shared/utils/text';
 import { slug } from '@/shared/utils/slug';
 
 export interface DomReader {
@@ -470,7 +470,10 @@ export class OutlookAdapter {
       for (const element of this.reader.queryAll(root, selector)) {
         const testId = this.reader.attribute(element, 'data-testid');
         if (testId !== null && SUBJECT_EXCLUDED_TESTIDS.includes(testId)) continue;
-        const text = safeText(this.reader.text(element)?.trim() ?? '', 1_000);
+        // Saneamento na origem: o textContent do elemento do assunto pode
+        // incluir o rótulo do botão da IA colado ("…INC10723129Resumir este
+        // email") — o registro grava o assunto SEM textos da UI.
+        const text = safeText(stripUiButtonText(this.reader.text(element)?.trim() ?? ''), 1_000);
         if (!text) continue;
         if (isBodySelf?.(text)) continue;
         return text;

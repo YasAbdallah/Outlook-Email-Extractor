@@ -102,3 +102,25 @@ export function escapeXml(value: string): string {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
 }
+
+/**
+ * Textos de botões da UI do Outlook que podem vir COLADOS ao texto real lido
+ * do DOM (ex.: chip "Resumir este email" da IA no painel de leitura — o
+ * textContent do elemento do assunto inclui o rótulo do botão adjacente).
+ */
+const UI_BUTTON_TEXTS = [
+  'Resumir este email',
+  'Resumir este e-mail',
+  'Summarize this email',
+];
+
+/** Remove textos de botões da UI colados ao conteúdo e normaliza espaços. */
+export function stripUiButtonText(text: string): string {
+  let clean = text;
+  for (const junk of UI_BUTTON_TEXTS) {
+    // O rótulo pode estar colado ao conteúdo real (sem espaço): remover em
+    // qualquer posição. Ex.: "INC10723129Resumir este email" → "INC10723129".
+    clean = clean.split(junk).join(' ');
+  }
+  return clean.replace(/\s{2,}/g, ' ').trim();
+}

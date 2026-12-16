@@ -4,7 +4,8 @@ import {
   type ControleFustStatus,
 } from '@/controle-fust/types';
 import type { EmailRecord } from '@/shared/types';
-import { tituloControle } from './campos';
+import { stripUiButtonText } from '@/shared/utils/text';
+import { tituloControle, valorInc, valorInep } from './campos';
 
 /**
  * Filtros da lista do Controle FUST — padrão de `src/dashboard/email-filters.ts`:
@@ -67,7 +68,18 @@ export function filterAndSortControles(
       if (filters.dateTo && (!received || received > filters.dateTo)) return false;
     }
     if (!term) return true;
-    return titulo(email).toLocaleLowerCase('pt-BR').includes(term);
+    // Pesquisa cobre o título derivado, o assunto saneado e os campos
+    // derivados (INC/INEP): o título novo ("CHAMADO - INC…") não contém o
+    // INEP, mas encontrar pelo INEP continua funcionando.
+    const textoBusca = [
+      titulo(email),
+      stripUiButtonText(email.subject ?? ''),
+      valorInc(email) ?? '',
+      valorInep(email) ?? '',
+    ]
+      .join(' ')
+      .toLocaleLowerCase('pt-BR');
+    return textoBusca.includes(term);
   });
   const direction = filters.sortDir === 'asc' ? 1 : -1;
   return [...filtered].sort((a, b) => {
