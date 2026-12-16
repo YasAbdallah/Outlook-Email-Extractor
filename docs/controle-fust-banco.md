@@ -18,6 +18,11 @@ colunas existentes da tabela.
 | `.env` | `MYSQL_ROOT_PASSWORD` e `MYSQL_PASSWORD` (gitignored) |
 | Volume `db_data` | Dados do MySQL persistidos entre reinícios |
 
+> A pasta `docs/formulario_controle/` é montada **rw** de propósito: o
+> entrypoint do MySQL faz `chown` nos diretórios das flags do servidor
+> (ex.: `--secure-file-priv=/data`) e uma montagem `:ro` aborta a
+> inicialização. No Docker Desktop isso não altera os arquivos NTFS.
+
 ### Divergência do schema documentado (patch mínimo)
 
 O MySQL 8.0 não aceita CHECK sobre coluna usada em FK com ação
@@ -41,27 +46,33 @@ carga mapeia somente `Código INEP → inep`, `Escola → nome_escola`,
 `Dependência Administrativa` são descartadas — nenhuma coluna extra na
 tabela.
 
-## Como subir
+## Como subir (primeira vez, em um clone novo)
+
+1. Copie `.env.example` para `.env` e substitua as duas senhas
+   (`Copy-Item .env.example .env`).
+2. O CSV `docs/formulario_controle/escolas.csv` **não é versionado**
+   (arquivo de dados, ~20 MB). Obtenha-o da fonte original (lista
+   de escolas do INDE/INEP usada no projeto) e deixe-o nesse caminho
+   antes de subir — sem ele, a carga do `02-carga-inep.sql` falha e o
+   container não sobe.
+3. Suba e acompanhe o healthcheck:
 
 ```powershell
-# Docker Desktop precisa estar em execução
 docker compose up -d
 
-# Acompanhar até o healthcheck ficar healthy (a 1ª subida cria o schema
-# e carrega 100.000 linhas; pode levar alguns minutos)
+# a 1ª subida cria o schema e carrega 100.000 linhas; pode levar
+# alguns minutos
 docker inspect --format "{{.State.Health.Status}}" projeto_fust_db
 ```
 
-## Verificação de aceite
+4. Verificação de aceite (esperado: `100000 / 100000`, amostra com
+   acentuação correta, `39900` linhas multibyte, `0` colunas fora do
+   schema):
 
 ```powershell
 $pwdLine = (Get-Content .env | Where-Object { $_ -match '^MYSQL_ROOT_PASSWORD=' }) -replace '^MYSQL_ROOT_PASSWORD=', ''
 Get-Content db\verify.sql -Raw | docker exec -i projeto_fust_db mysql -uroot "-p$pwdLine"
 ```
-
-Esperado: `100000 / 100000` linhas e INEPs distintos, 3 linhas de
-amostra com acentuação correta, `39900` linhas multibyte e `0` colunas
-fora do schema.
 
 ## Como conectar
 
