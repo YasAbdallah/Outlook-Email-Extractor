@@ -1,0 +1,145 @@
+# Aba Controle FUST
+
+A aba **Controle FUST** transforma os e-mails extraídos em **registros operacionais de
+acompanhamento** das escolas do programa FUST. Ela não substitui a aba E-mail: cada
+registro de controle fica **ligado ao e-mail de origem** (que permanece intocado) e pode
+— ou não — ter um **chamado** operacional associado.
+
+Três conceitos convivem e ficam sempre separados:
+
+| Conceito | O que é | Onde vive |
+|---|---|---|
+| **E-mail** | A mensagem original extraída (título, recebimento, conteúdo) | Store `emails` — **somente leitura** para o Controle FUST |
+| **Controle FUST** | O registro de acompanhamento de um e-mail | Store `controlesFust` |
+| **Chamado** | O registro operacional (nº VIVO, INEP, escola, status) | Store `chamadosFust` |
+
+A regra central: **abrir um e-mail nunca cria um chamado**. A criação do chamado é
+sempre uma ação explícita sua, no modal.
+
+## A lista de controles
+
+A lista mostra somente três colunas, conforme a especificação:
+
+- **Título** — extraído do e-mail original (somente leitura; o formulário nunca o sobrescreve);
+- **Recebido em** — data/hora de recebimento do e-mail;
+- **Status** — o status manual do Controle FUST (badge colorido).
+
+Ferramentas da lista:
+
+- **Pesquisa por título** (texto livre, como na aba E-mail);
+- **Filtro por status do controle** (um dos valores do domínio, ou "todos");
+- **Filtro por período de recebimento** (data inicial e/ou final);
+- Filtros se **combinam** entre si; os filtros daqui são independentes dos filtros da aba E-mail;
+- **Ordenação** clicando no cabeçalho da coluna (Título ou Recebido em), alternando crescente/decrescente;
+- **Paginação** client-side com 10, 25, 50 ou 100 linhas por página (padrão: 25);
+- Estados de carregamento, erro e **lista vazia** com orientação.
+
+## Abrir um e-mail (criação automática do controle)
+
+Ao **selecionar uma linha** da lista:
+
+1. Se aquele e-mail ainda não tem controle, um é **criado automaticamente** com status
+   **PENDENTE PREENCHIMENTO**.
+2. Se já tem, o controle existente é **recarregado** — nada é duplicado. Clicar duas
+   vezes, ou reabrir depois, devolve sempre o **mesmo** registro (garantia por índice
+   único no banco local).
+
+Esse primeiro clique **não cria chamado, não muda status do e-mail e não registra
+evento** — abrir duas vezes não gera ruído de auditoria.
+
+## O modal de controle
+
+O modal abre em três seções. Campos vindos do **e-mail** aparecem como texto somente
+leitura; campos que **você edita** aparecem como formulário.
+
+### 1. Identificação
+
+- **Título** e **Recebido em** — do e-mail original (somente leitura);
+- **Nº CHAMADO VIVO** — pré-preenchido quando o e-mail extraído traz o número
+  (heurística sobre os dados extraídos); editável;
+- **INEP** — texto de **exatamente 8 caracteres** com hint visível; **zeros à esquerda
+  são preservados** (`00012345`). O código é aceito como texto — não é convertido em
+  número. Formatos com 7 ou 9 caracteres são rejeitados antes de gravar, com erro
+  visível no campo;
+- **ESCOLA**, **UF** (2 letras) e **MUNICÍPIO** — informados manualmente nesta fase
+  (não há cadastro de escolas local; quando existir, serão preenchidos pelo INEP);
+- **DATA VIVO** — seletor de data;
+- **ESCOPO** — descrição da falha; pré-preenchido com o texto extraído do e-mail quando
+  o padrão é reconhecido; editável.
+
+### 2. Status do controle
+
+- **Select manual** com os valores: `PENDENTE PREENCHIMENTO`, `EM ANDAMENTO`,
+  `CONCLUÍDO`, `CANCELADO` (a interface mostra os rótulos traduzidos);
+- Salva **na hora** que você escolhe — não há botão salvar nesta seção;
+- Mudança para **o mesmo valor não registra evento** (o painel avisa: "status igual não
+  gera evento");
+- O status **nunca é inferido** automaticamente do chamado ou do preenchimento — é
+  sempre sua decisão.
+
+> A lista de status é **proposta não definitiva**: os quatro valores serão validados
+> com o responsável pelo produto antes de serem considerados definitivos.
+
+### 3. Chamado
+
+Com o controle **sem chamado associado**:
+
+- **Criar chamado** — grava o chamado com os dados do formulário (nº VIVO, INEP,
+  escola, UF, município, DATA VIVO, ESCOPO) e o vincula ao controle. O chamado nasce
+  com status **PENDENTE AGENDAMENTO** e o histórico inicial de status já registrado;
+- **Associar existente** — informa o nº VIVO de um chamado já criado antes;
+- **Nº duplicado** — se o nº VIVO já existe, o painel **não quebra**: mostra o aviso
+  "chamado já existe" com botão **Associar** em um clique (a associação não reescreve
+  os dados do chamado existente);
+- **Alterações pendentes** — se você editar o formulário e tentar fechar o modal, o
+  painel pede confirmação antes de descartar (Continuar editando / Descartar).
+
+Com o controle **com chamado associado**:
+
+- Os campos do formulário viram **resumo somente leitura** (edição de campos do chamado
+  vem em uma fatia futura);
+- **Histórico de status** do chamado aparece abaixo (status anterior → novo, com data).
+
+## Como os dados ficam guardados
+
+Tudo é **local** (IndexedDB, mesmo banco da extensão — sem nuvem):
+
+| Store | Conteúdo | Guarda |
+|---|---|---|
+| `controlesFust` | Um controle por e-mail (índice único por identidade do e-mail) | status manual, vínculo com chamado |
+| `chamadosFust` | Um chamado por nº VIVO (índice único) | INEP (texto, 8), escola, UF, município, data, escopo, status |
+| `historicoStatusChamado` | Cada mudança real de status do chamado | status anterior → novo, data |
+
+Garantias:
+
+- **Migration v3** do banco é aditiva: só cria os stores novos — nenhum dado existente
+  (e-mails, regras, perfis, execuções) é alterado ou descartado;
+- A criação do chamado grava **chamado + histórico inicial + vínculo com o controle em
+  uma única transação** — uma falha no meio não deixa registro "pela metade";
+- O **e-mail original e os dados extraídos são preservados integralmente** — o fluxo do
+  Controle FUST nunca grava no store `emails`.
+
+## Limitações conhecidas desta fase
+
+- **Escola/UF/município são manuais** — o relacionamento automático pelo INEP chega com
+  a integração com o banco `projeto_fust`;
+- **RAT enviado, parceiros, visitas, AP e PAC** — seções da especificação ainda não
+  implementadas (fatias futuras);
+- **Sem edição de campos** de um chamado já vinculado (somente o status do controle é
+  editável a qualquer momento);
+- **Sem autenticação** — não há usuário responsável registrado nos eventos (a extensão
+  é local e mono-usuário);
+- Os **filtros por parceiro e status do chamado** citados na especificação chegam
+  junto com os parceiros.
+
+## Referência técnica
+
+Para detalhes de implementação (arquivos, use-cases, decisões e pendências completas),
+veja `docs/controle-fust.md` no repositório. Componentes principais:
+
+- `src/dashboard/pages-controle-fust.tsx` — a aba (lista + filtros + paginação);
+- `src/dashboard/controle-fust/controle-modal.tsx` — o modal em seções;
+- `src/dashboard/controle-fust/use-controle.ts` — estado do modal (idempotência, dirty-state, guard de corrida);
+- `src/controle-fust/types.ts` — domínio de status e registros;
+- `src/controle-fust/repository-*.ts` / `use-cases.ts` — persistência e regras;
+- `src/persistence/migrations/index.ts` — migration v3 (`createV3`).

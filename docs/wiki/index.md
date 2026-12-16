@@ -40,6 +40,7 @@ acessar a internet.
 14. [FAQ](14-faq.md) --- perguntas frequentes.
 15. [Glossário](15-glossario.md) --- termos usados na interface e nos documentos.
 16. [Verificação em segundo plano](16-verificacao-em-segundo-plano.md) --- extração com a aba minimizada/sem foco.
+17. [Aba Controle FUST](17-controle-fust.md) --- transformar e-mails em registros de acompanhamento (controles e chamados).
 
 ## Atalhos
 
