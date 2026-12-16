@@ -9,8 +9,9 @@ import {
   type HistoricoStatusChamadoRecord,
 } from '@/controle-fust/types';
 import { services } from '@/services';
-import { diagnosticoEscopo, valorFalha, valorInc, valorInep } from './campos';
-import type { EmailRecord } from '@/shared/types';
+import { diagnosticoEscopo, valorFalhaDeCampos, valorInc, valorInep } from './campos';
+import { mergedExtractedFields } from '@/export';
+import type { EmailRecord, ExtractionRun } from '@/shared/types';
 
 /**
  * Estado da aba/modal do Controle FUST (Spec §5, §6.1, §10, §12):
@@ -81,7 +82,9 @@ export function extrairValorPorChave(email: EmailRecord, padrao: RegExp): string
  *   para não gerar erro de validação ao criar o chamado);
  * - ESCOPO = descrição de falha extraída (chave "falha"; "descrição" como fallback).
  */
-export function baselineDoEmail(email: EmailRecord): ChamadoDraft {
+export function baselineDoEmail(email: EmailRecord, runs: readonly ExtractionRun[]): ChamadoDraft {
+  const campos = mergedExtractedFields(email.id, runs);
+  const escopo = valorFalhaDeCampos(campos);
   const draft: ChamadoDraft = {
     numeroChamadoVivo: valorInc(email) ?? '',
     inep: valorInep(email) ?? '',
@@ -89,18 +92,21 @@ export function baselineDoEmail(email: EmailRecord): ChamadoDraft {
     uf: '',
     municipio: '',
     dataVivo: '',
-    escopo: valorFalha(email) ?? '',
+    // ESCOPO vem EXCLUSIVAMENTE do campo extraído do perfil (o mesmo
+    // "Descrição da falha" do modal da aba E-mail) — sem fallback para o
+    // corpo (decisão do responsável, 16/12/2026).
+    escopo: escopo ?? '',
   };
-  // Diagnóstico com dado REAL: se o ESCOPO vier errado/vazio, o console do
-  // dashboard mostra o que o corpo do registro continha.
+  // Diagnóstico com dado REAL: se o ESCOPO vier vazio, o console do dashboard
+  // mostra quantas execuções/campos existiam e qual o corpo do registro.
   const diag = diagnosticoEscopo(email);
   console.info(
-    `[OEE] controle-fust · rascunho · escopo: ${diag.extraido ? `extraído (${diag.extraido.length} car.)` : 'manual (vazio)'} · corpo do registro: ${diag.temCorpo ? 'sim' : 'NÃO GRAVADO'} · rótulo "Descrição da falha": ${diag.temRotulo ? 'encontrado' : 'não encontrado'}`,
+    `[OEE] controle-fust · rascunho · escopo: ${escopo ? `extraído do campo do perfil (${escopo.length} car.)` : 'manual (vazio)'} · execuções: ${runs.length} · campos extraídos: ${campos.length} · corpo do registro: ${diag.temCorpo ? 'gravado' : 'NÃO GRAVADO'}`,
   );
   return draft;
 }
 
-const RASCUNHO_VAZIO: ChamadoDraft = baselineDoEmail({ attributes: {} } as EmailRecord);
+const RASCUNHO_VAZIO: ChamadoDraft = baselineDoEmail({ attributes: {} } as EmailRecord, []);
 
 function mensagemErro(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 500) : 'Erro desconhecido';
@@ -130,6 +136,18 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
     // Clicar na linha A e depois na B enquanto abrir(A) aguarda NÃO pode vincular o
     // resultado de A (controle/draft/chamado) ao e-mail B, nem apagar o estado de B.
     const geracao = get().geracaoAbrir + 1;
+    // Marca a tentativa como atual ANTES do primeiro await — a guarda pós-await
+    // compara o token contra o valor do store, que já precisa ser o desta tentativa.
+    set({ geracaoAbrir: geracao });
+    // Campos extraídos vivem nas EXECUÇÕES (ExtractionRun.results) — fonte do ESCOPO.
+    let runs: ExtractionRun[] = [];
+    try {
+      runs = await services.repos.runs.listByEmail(email.id);
+    } catch {
+      // Sem runs o formulário nasce manual — abrir não pode falhar por causa deles.
+    }
+    // Clique em outro e-mail durante a busca das execuções: esta tentativa morre aqui.
+    if (get().geracaoAbrir !== geracao) return;
     set({
       geracaoAbrir: geracao,
       emailId: email.id,
@@ -138,7 +156,7 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
       controle: null,
       chamado: null,
       historico: [],
-      draft: baselineDoEmail(email),
+      draft: baselineDoEmail(email, runs),
       dirty: false,
       duplicateNumero: null,
       error: null,

@@ -71,11 +71,11 @@ leitura; campos que **você edita** aparecem como formulário.
 - **ESCOLA**, **UF** (2 letras) e **MUNICÍPIO** — informados manualmente nesta fase
   (não há cadastro de escolas local; quando existir, serão preenchidos pelo INEP);
 - **DATA VIVO** — seletor de data;
-- **ESCOPO** — a **descrição da falha**, nunca o corpo completo: o painel lê a seção
-  **rotulada** no corpo do e-mail ("Descrição da falha: …", "Falha: …", "Problema: …",
-  "Ocorrência: …") até a próxima seção rotulada; assinatura e textos de botões da UI
-  são removidos. **Sem descrição identificável, o campo fica vazio/manual** — em vez
-  de receber texto errado (decisão do responsável, 16/12/2026). Editável.
+- **ESCOPO** — a **descrição da falha** extraída pelo perfil de extração — **o mesmo
+  campo "Descrição da falha" do modal da aba E-mail** (gravado nas execuções).
+  Nunca é o corpo completo do e-mail: se o perfil não tiver esse campo, o ESCOPO
+  fica **vazio/manual** em vez de receber texto errado (decisão do responsável,
+  16/12/2026). Editável.
 
 ### 2. Status do controle
 

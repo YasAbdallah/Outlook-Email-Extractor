@@ -11,7 +11,7 @@ import {
 import { getDb } from '@/persistence/db';
 import { CONTROLE_FUST_STATUS_DEFAULT, type ControleFustRecord } from '@/controle-fust/types';
 import { services } from '@/services';
-import type { EmailRecord } from '@/shared/types';
+import type { EmailRecord, ExtractionRun } from '@/shared/types';
 import { makeEmail } from '../helpers';
 
 /**
@@ -26,6 +26,33 @@ import { makeEmail } from '../helpers';
 
 async function contar(store: 'controlesFust' | 'chamadosFust' | 'historicoStatusChamado'): Promise<number> {
   return (await (await getDb()).getAll(store)).length;
+}
+
+/** Run de extração sintética (schema mínimo do ExtractionRun) para os campos do perfil. */
+function runDe(email: EmailRecord, id: string, results: Array<{ key: string; label?: string; value: string | null }>, startedAt = '2026-01-01T00:00:00.000Z'): ExtractionRun {
+  return {
+    id,
+    emailId: email.id,
+    profileId: null,
+    profileVersion: null,
+    startedAt,
+    finishedAt: startedAt,
+    status: 'completed',
+    methodSummary: [],
+    results: results.map((field) => ({
+      key: field.key,
+      label: field.label ?? field.key,
+      value: field.value,
+      rawValue: field.value,
+      originalValue: field.value,
+      method: 'test',
+      validationStatus: 'valid',
+      manuallyEdited: false,
+      editedAt: null,
+    })),
+    validationSummary: { valid: results.length, invalid: 0, missing: 0 },
+    errorSummary: null,
+  };
 }
 
 /** Controle "de A" fabricado para resoluções atrasadas (não passa pelo banco). */
@@ -74,7 +101,7 @@ describe('useControleFustStore — abrir (idempotência percebida pela UI)', () 
     expect(await contar('historicoStatusChamado')).toBe(0);
   });
 
-  it('email sem dados extraídos → rascunho vazio; atributos de INC/INEP/falha pré-preenchem nº, INEP e ESCOPO', () => {
+  it('email sem dados extraídos → rascunho vazio; o campo do perfil (runs) pré-preenche o ESCOPO', () => {
     const vazio = baselineDoEmail(
       makeEmail({
         attributes: { cor: 'azul' },
@@ -82,32 +109,39 @@ describe('useControleFustStore — abrir (idempotência percebida pela UI)', () 
         originalBodyText: null,
         normalizedBodyText: null,
       }),
+      [],
     );
     expect(vazio.numeroChamadoVivo).toBe('');
     expect(vazio.inep).toBe('');
     expect(vazio.escopo).toBe('');
 
+    // Fonte definitiva do ESCOPO: o campo extraído pelo perfil — O MESMO
+    // "Descrição da falha" exibido no modal da aba E-mail (runs.results).
     const email = makeEmail({
       attributes: {
-        'Descrição da Falha': 'Sem sincronização',
         'Número do INC': '10657587',
         INEP: '00012345',
         cor: 'azul',
       },
+      // Corpo SEM rótulo identificável — jamais vai para o ESCOPO.
+      originalBodyText: 'Necessário resetar o firewall. Favor orientar o técnico. Atenciosamente, Equipe.',
     });
-    const baseline = baselineDoEmail(email);
-    expect(baseline.escopo).toBe('Sem sincronização'); // chave "falha" — decisão 15/12/2026
+    const runs = [runDe(email, 'run-1', [
+      { key: 'descricaofalha', label: 'Descrição da falha', value: 'Sem sincronização' },
+    ])];
+    const baseline = baselineDoEmail(email, runs);
+    expect(baseline.escopo).toBe('Sem sincronização'); // label "Descrição da falha" — decisão 16/12/2026
     expect(baseline.numeroChamadoVivo).toBe('INC10657587'); // chave "inc" + dígitos → prefixa INC
     expect(baseline.inep).toBe('00012345'); // 8 dígitos → pré-preenchido
 
     // INEP extraído fora do formato (≠ 8 dígitos) fica manual — não grava dado inválido.
-    const inepRuim = baselineDoEmail(makeEmail({ attributes: { INEP: '0001234' } }));
+    const inepRuim = baselineDoEmail(makeEmail({ attributes: { INEP: '0001234' } }), []);
     expect(inepRuim.inep).toBe('');
 
     // INC completo dentro do valor (independe da chave), com normalização de hífen.
-    const porValor = baselineDoEmail(makeEmail({ attributes: { detalhe: 'CHAMADO - INC10657587' } }));
+    const porValor = baselineDoEmail(makeEmail({ attributes: { detalhe: 'CHAMADO - INC10657587' } }), []);
     expect(porValor.numeroChamadoVivo).toBe('INC10657587');
-    const porHifen = baselineDoEmail(makeEmail({ attributes: { registro: 'INC-9' } }));
+    const porHifen = baselineDoEmail(makeEmail({ attributes: { registro: 'INC-9' } }), []);
     expect(porHifen.numeroChamadoVivo).toBe('INC9');
     expect(extrairValorPorChave(email, /inexistente/i)).toBeNull();
   });
@@ -148,6 +182,9 @@ describe('useControleFustStore — corrida entre e-mails (token de geração)', 
     });
     try {
       const abrirA = useControleFustStore.getState().abrir(emailA);
+      // A fase de execuções (`runs`) precede o `execute`: aguarda A chegar ao
+      // `execute` pendente antes de clicar B (A só abre se ainda for a seleção mais recente).
+      await vi.waitFor(() => expect(espiar).toHaveBeenCalledWith(emailA));
       await useControleFustStore.getState().abrir(emailB);
 
       const estadoB = useControleFustStore.getState();
@@ -181,6 +218,7 @@ describe('useControleFustStore — corrida entre e-mails (token de geração)', 
     });
     try {
       const abrirA = useControleFustStore.getState().abrir(emailA); // pendente
+      await vi.waitFor(() => expect(espiar).toHaveBeenCalledWith(emailA));
       await useControleFustStore.getState().abrir(emailB); // falha → erro de B
 
       const estadoB = useControleFustStore.getState();
@@ -208,6 +246,8 @@ describe('useControleFustStore — corrida entre e-mails (token de geração)', 
     });
     try {
       const abrirB = useControleFustStore.getState().abrir(emailB); // pendente
+      // O `execute` só é chamado depois da fase de execuções — espera chegar lá.
+      await vi.waitFor(() => expect(espiar).toHaveBeenCalledWith(emailB));
       useControleFustStore.getState().setDraft({ numeroChamadoVivo: 'EDITADO' }); // mesma geração
       resolverB!({ controle: controleFabricado(emailB, 'controle-B'), created: true });
       await abrirB;

@@ -3,6 +3,7 @@ import { makeEmail } from '../helpers';
 import {
   tituloControle,
   valorFalha,
+  valorFalhaDeCampos,
   valorInc,
   valorInep,
 } from '@/dashboard/controle-fust/campos';
@@ -190,5 +191,35 @@ describe('stripUiButtonText (saneamento na origem do assunto)', () => {
   it('aceita variante em inglês e "e-mail" com hífen', () => {
     expect(stripUiButtonText('xSummarize this email')).toBe('x');
     expect(stripUiButtonText('yResumir este e-mail')).toBe('y');
+  });
+});
+
+describe('valorFalhaDeCampos (ESCOPO pela fonte definitiva — o campo do perfil)', () => {
+  const CORPO_INTEGRAL =
+    'Necessário resetar e reconfigurar o firewall com o ip abaixo:186.200.1.77255.255.255.254186.200.1.768.8.8.81.1.1.1' +
+    'Favor orientar o técnico a informar o número do chamado Vivo.VISITAS FIM DE ANO:Devido ao recesso escolar.Atenciosamente,Equipe.';
+
+  it('label "Descrição da falha" (O MESMO campo do modal da aba E-mail) vence', () => {
+    const campos = [
+      { key: 'resumo', label: 'Resumo', value: 'outro texto' },
+      { key: 'descricaofalha', label: 'Descrição da falha', value: 'Sem sincronização' },
+    ];
+    expect(valorFalhaDeCampos(campos)).toBe('Sem sincronização');
+  });
+
+  it('chave/label contendo "falha" entra como segundo critério, e "descri" como último', () => {
+    expect(valorFalhaDeCampos([{ key: 'falha', label: 'Falha', value: 'FW Down' }])).toBe('FW Down');
+    expect(valorFalhaDeCampos([{ key: 'descricaoproblema', label: 'Descrição do problema', value: 'Link fora' }])).toBe('Link fora');
+  });
+
+  it('NUNCA usa o corpo integral: sem campo do perfil → null (campo fica manual)', () => {
+    expect(valorFalhaDeCampos([{ key: 'corpo', label: 'Corpo', value: CORPO_INTEGRAL }])).toBeNull();
+    expect(valorFalhaDeCampos([{ key: 'resumo', label: 'Resumo', value: 'outro texto' }])).toBeNull();
+    expect(valorFalhaDeCampos([])).toBeNull();
+  });
+
+  it('valores vazios/só de espaços não são adotados', () => {
+    expect(valorFalhaDeCampos([{ key: 'descricaofalha', label: 'Descrição da falha', value: '   ' }])).toBeNull();
+    expect(valorFalhaDeCampos([{ key: 'descricaofalha', label: 'Descrição da falha', value: null }])).toBeNull();
   });
 });
