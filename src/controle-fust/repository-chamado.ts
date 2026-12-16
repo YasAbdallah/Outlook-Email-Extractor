@@ -35,6 +35,12 @@ const STORES_TRANSACAO = ['chamadosFust', 'historicoStatusChamado', 'controlesFu
 export class ChamadosFustRepository {
   constructor(private readonly dbProvider: DbProvider = getDb) {}
 
+  /** Todos os chamados salvos (exportação/backup — ordem de gravação). */
+  async listarTodos(): Promise<ChamadoFustRecord[]> {
+    const db = await this.dbProvider();
+    return db.getAll('chamadosFust');
+  }
+
   /**
    * Transação ÚNICA sobre [chamadosFust, historicoStatusChamado, controlesFust]:
    * cria o chamado + histórico inicial (statusAnterior null, statusNovo

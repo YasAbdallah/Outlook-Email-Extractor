@@ -92,14 +92,17 @@ Demais critérios ficam para os próximos planos — RAT/parceiros/visitas/AP/PA
 
 ## Decisões do responsável — ajustes de uso (15/12/2026, branch `feature/controle-fust-ajustes`)
 
-Aplicadas em `src/dashboard/controle-fust/campos.ts` (fonte única das heurísticas) com testes em `tests/unit/controle-fust-page.test.ts`:
-
 1. **E-mails com status `ignored` não aparecem na listagem** da aba — sem dados úteis para controle, seriam ruído (o store `emails` segue intocado; a exclusão é só de exibição).
-2. **Título exibido (lista e modal) = INC + INEP** derivados do extraído (ex.: `INC10657587 · INEP 00012345`); sem INC/INEP, fallback para o assunto do e-mail. Substitui o §5 da spec ("título extraído do e-mail") por decisão do responsável — o e-mail original continua intocado.
-3. **Nº CHAMADO VIVO = INC** extraído (valor com código completo, ex.: dentro de `CHAMADO - INC10657587`, ou chave "inc" com ≥ 5 dígitos, sempre normalizado para `INC<dígitos>`). A heurística anterior procurava chaves "chamado/ticket/protocolo".
-4. **ESCOPO = descrição de falha** extraída (chave "falha"; "descrição" só como fallback; "problema/ocorrência" saíram da heurística).
-5. **INEP pré-preenchido** quando o extraído tem exatamente 8 dígitos; fora disso fica manual (não grava dado inválido).
-6. A busca por título da lista pesquisa o **título derivado** — encontra por INC e por INEP além do assunto.
-7. **Fonte dos campos extraídos (correção, 16/12/2026):** os campos vivem nas **execuções de extração** (`ExtractionRun.results`), não em `EmailRecord.attributes` (que só tem chaves de sistema). `camposDoEmail` mescla attributes + results (a execução mais recente vence); a aba carrega os runs em lote (`runs.listAll()` na lista, `listByEmail` no modal) e a abertura espera a fase de runs antes de chamar o use-case (token de geração gravado antes do primeiro `await`).
-8. **Título = O MESMO do modal da aba E-mail (16/12/2026):** lista e modal usam `tituloDoEmail` → `buildEmailTitle(emailId, runs, profiles)` (título padronizado do perfil / regra "CHAMADO - INC…" / valores mesclados), com fallback para o assunto. Substitui a derivação anterior "INC · INEP".
-9. **ESCOPO = descrição da falha, cortado no template (16/12/2026):** o valor da falha extraída é truncado no primeiro marcador padronizado do template dos e-mails (`escopoDaFalha` em `campos.ts`: "Favor orientar o técnico", "VISITAS…", "Material necessário", "Validações:", "Atenção!", "IMPORTANTE:", "Atenciosamente", aviso de confidencialidade). Sem marcador, texto integral; pontuação final aparada. Exemplo do responsável: fica só "Necessário resetar e reconfigurar o firewall com o ip abaixo:…8.8.8.1.1.1.1".
+2. **Nº CHAMADO VIVO = INC** extraído, normalizado para `INC<dígitos>`.
+3. **INEP pré-preenchido** quando tem exatamente 8 dígitos; fora disso fica manual (não grava dado inválido).
+4. **Título exibido = `CHAMADO - INC…`** (`CHAMADO - INC10723129`); sem INC, `INEP 24296317`; sem ambos, assunto saneado — formato definido pelo responsável (16/12/2026) e **idêntico ao título do modal da aba E-mail** para os perfis de chamado.
+
+## Implementação final (16/12/2026, merge das sessões paralelas)
+
+A correção do preenchimento/ESCOPO foi implementada em duas sessões paralelas; no merge prevaleceu a abordagem do master (commits `3d66342`–`718be5d`), que cobre os mesmos requisitos com mais robustez — testes dedicados em `tests/unit/controle-campos.test.ts`:
+
+- **Fonte dos campos, EM ORDEM:** `EmailRecord.attributes` (extração do perfil) → **assunto** → **corpo** (`normalizedBodyText ?? originalBodyText`), pois o dado real ("CHAMADO INC10723129", "INEP 24296317") está no assunto mesmo quando o perfil não define campos com esses nomes.
+- **ESCOPO = SOMENTE a descrição da falha** — seção **rotulada** no corpo ("Descrição da falha: …", "Falha: …", "Problema: …"), do rótulo até a próxima seção rotulada; tolera corpo em **linha única** (corte em fronteira de frase + rótulo); assinatura e textos de botão da UI removidos (`stripSignature`/`stripUiButtonText`). **Sem descrição identificável → null**: o campo fica MANUAL em vez de receber texto errado.
+- **Pesquisa da lista** cobre título derivado + assunto saneado + INC + INEP.
+- **Diagnóstico no console do dashboard** (`diagnosticoEscopo`): se o ESCOPO vier vazio/errado, o log mostra se o corpo foi gravado e se o rótulo foi encontrado.
+- Abordagens descartadas do merge (implementações desta branch, supersedidas): pré-preenchimento via `ExtractionRun.results` (runs) e corte do ESCOPO por lista de marcadores do template — a extração rotulada no corpo é mais precisa e testada.

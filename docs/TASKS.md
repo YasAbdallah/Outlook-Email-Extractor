@@ -209,3 +209,19 @@ prontos, mas a validaÃ§Ã£o em produÃ§Ã£o permanece pendente --- veja
 -   `npx playwright test` --- 4 testes E2E (popup, painel, configuraÃ§Ã£o e wiki): **sucesso**.
 -   `npm audit --omit=dev --audit-level=high` --- 0 vulnerabilidades.
 -   `node scripts/generate-icons.mjs` --- Ã­cones PNG 16/32/48/128 gerados.
+
+## Exportação para MySQL (Controle FUST ? projeto_fust) — 2026-12-16
+
+- Novo botão 'MySQL (.sql)' no container 'Exportação personalizada (dados extraídos)'
+  (aba Exportação/Backup). Gera script fiel ao schema docs/formulario_controle/
+  02_schema_projeto_fust.sql: INSERT em 'inep' (cadastro, deduplicado) antes de
+  'chamados', id_inep via subselect, ON DUPLICATE KEY UPDATE nas chaves únicas
+  (import idempotente), escapamento SQL (aspas/backslash), data_vivo = data ISO,
+  descricao_problema = descrição da falha.
+- Chamado sem cadastro INEP completo (colunas NOT NULL + CHECK uf) é ignorado e
+  contado — nunca gera INSERT inválido. inep.endereco vai '' (não capturado;
+  complementar no banco). Nenhum dado sai da máquina (arquivo .sql local).
+- Arquivos: src/export/mysql.ts (puro) · tests/unit/export-mysql.test.ts ·
+  repository-chamado.ts listarTodos() · pages.tsx (botão) · i18n/messages.ts.
+- Verificação: 279 testes unitários + 4 E2E verdes (npm run check + playwright).
+

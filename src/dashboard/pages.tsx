@@ -25,6 +25,8 @@ import {
   toXlsx,
   type ExportColumn,
 } from '@/export';
+import { chamadosToMysqlDump } from '@/export/mysql';
+import { ChamadosFustRepository } from '@/controle-fust/repository-chamado';
 import { effectiveProfileIds } from '@/core/rules/matcher';
 import { WayBand, WayCount } from '@/ui/components';
 import { services } from '@/services';
@@ -1132,6 +1134,27 @@ export function ExportPage() {
     setMessage(`${t('extractedRows')}: ${rows.length}`);
   };
 
+  /** Exporta os chamados salvos do Controle FUST como script SQL do banco
+   * projeto_fust (tabelas inep + chamados do schema documentado). Dados não
+   * saem da máquina: o arquivo é importado manualmente pelo responsável. */
+  const exportMysql = async (): Promise<void> => {
+    const repositorio = new ChamadosFustRepository();
+    const chamados = await repositorio.listarTodos();
+    if (chamados.length === 0) {
+      setMessage(t('mysqlNada'));
+      return;
+    }
+    const dump = chamadosToMysqlDump(chamados);
+    const date = new Date().toISOString().slice(0, 10);
+    downloadBlob(
+      new Blob([dump.sql], { type: 'text/plain;charset=utf-8' }),
+      `projeto_fust_chamados-${date}.sql`,
+    );
+    setMessage(
+      `${t('mysqlExportado')}: ${dump.exportados}${dump.ignorados > 0 ? ` · ${t('mysqlIgnorados')}: ${dump.ignorados}` : ''}`,
+    );
+  };
+
   const exportRecords = (format: 'json' | 'csv' | 'xlsx'): void => {
     const date = new Date().toISOString().slice(0, 10);
     if (format === 'json') {
@@ -1219,6 +1242,9 @@ export function ExportPage() {
             </Button>
             <Button size="sm" variant="outline" onClick={() => exportCustom('xlsx')}>
               <Download className="h-4 w-4" /> {t('exportXlsx')}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void exportMysql()} title={t('mysqlHint')}>
+              <Download className="h-4 w-4" /> {t('exportMysql')}
             </Button>
           </div>
           {message ? <p className="text-xs text-muted-foreground">{message}</p> : null}
