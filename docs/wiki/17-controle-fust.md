@@ -20,9 +20,10 @@ sempre uma ação explícita sua, no modal.
 
 A lista mostra somente três colunas, conforme a especificação:
 
-- **Título** — derivado dos dados extraídos: **INC + INEP** (ex.: `INC10657587 · INEP 00012345`);
-  sem INC/INEP, cai para o assunto do e-mail. O e-mail original continua intocado —
-  a derivação é só de exibição (decisão do responsável, 15/12/2026);
+- **Título** — `CHAMADO - INC…` (ex.: `CHAMADO - INC10723129`), o mesmo título do
+  modal da aba E-mail para os perfis de chamado; sem INC, `INEP 24296317`; sem
+  ambos, o assunto saneado. O e-mail original continua intocado — a derivação é
+  só de exibição (decisão do responsável, 16/12/2026);
 - **Recebido em** — data/hora de recebimento do e-mail;
 - **Status** — o status manual do Controle FUST (badge colorido);
 - **E-mails ignorados** (status `ignored`) **não aparecem na lista** — sem dados úteis
@@ -59,9 +60,10 @@ leitura; campos que **você edita** aparecem como formulário.
 ### 1. Identificação
 
 - **Título** e **Recebido em** — do e-mail original (somente leitura);
-- **Nº CHAMADO VIVO** — pré-preenchido com o **INC** extraído do e-mail (o nº do chamado
-  VIVO é o INC — decisão do responsável, 15/12/2026); editável;
-- **INEP** — pré-preenchido quando o extraído tem exatamente **8 dígitos**; texto de
+- **Nº CHAMADO VIVO** — pré-preenchido com o **INC** (nº do chamado VIVO), encontrado
+  nos atributos extraídos, no assunto (`CHAMADO INC10723129`) ou no corpo; editável;
+- **INEP** — pré-preenchido quando o extraído tem exatamente **8 dígitos** (atributos,
+  assunto ou corpo — ex.: `INEP 24296317`); texto de
   **exatamente 8 caracteres** com hint visível; **zeros à esquerda
   são preservados** (`00012345`). O código é aceito como texto — não é convertido em
   número. Formatos com 7 ou 9 caracteres são rejeitados antes de gravar, com erro
@@ -69,8 +71,11 @@ leitura; campos que **você edita** aparecem como formulário.
 - **ESCOLA**, **UF** (2 letras) e **MUNICÍPIO** — informados manualmente nesta fase
   (não há cadastro de escolas local; quando existir, serão preenchidos pelo INEP);
 - **DATA VIVO** — seletor de data;
-- **ESCOPO** — descrição da falha; pré-preenchido com a **descrição de falha** extraída
-  (chave "falha"; "descrição" como fallback — decisão do responsável, 15/12/2026); editável.
+- **ESCOPO** — a **descrição da falha**, nunca o corpo completo: o painel lê a seção
+  **rotulada** no corpo do e-mail ("Descrição da falha: …", "Falha: …", "Problema: …",
+  "Ocorrência: …") até a próxima seção rotulada; assinatura e textos de botões da UI
+  são removidos. **Sem descrição identificável, o campo fica vazio/manual** — em vez
+  de receber texto errado (decisão do responsável, 16/12/2026). Editável.
 
 ### 2. Status do controle
 
