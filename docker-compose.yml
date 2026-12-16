@@ -1,6 +1,6 @@
 # Banco de dados do Controle FUST (projeto_fust) - MySQL 8.0 Community
 # Primeira inicializacao executa os scripts de db/init e o schema documentado:
-#   docs/formulario_controle/02_schema_projeto_fust.sql (montado como 01-schema.sql)
+#   docs/formulario_controle/02_schema_projeto_fust.sql (fonte unica, via SOURCE)
 # Credenciais em .env (gitignored).
 services:
   db:
@@ -17,8 +17,7 @@ services:
     volumes:
       - db_data:/var/lib/mysql
       - ./db/init:/docker-entrypoint-initdb.d:ro
-      - ./docs/formulario_controle/02_schema_projeto_fust.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-      - ./docs/formulario_controle/escolas.csv:/data/escolas.csv:ro
+      - ./docs/formulario_controle:/data:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p$$MYSQL_ROOT_PASSWORD"]
       interval: 10s
