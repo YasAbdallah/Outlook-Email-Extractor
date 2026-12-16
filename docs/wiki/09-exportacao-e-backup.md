@@ -69,3 +69,18 @@ Nada é alterado na conta Outlook.
 
 > Recomendação: antes da exclusão total, exporte um backup de configurações e,
 > se precisar dos registros, um JSON de dados.
+
+## Exportação para MySQL (Controle FUST)
+
+No cartão **Exportação personalizada (dados extraídos)** há duas opções de
+SQL para o banco `projeto_fust` (ver [Controle FUST](17-controle-fust.md)):
+
+- **`MySQL (.sql)`** — os chamados salvos no Controle FUST;
+- **`Exportar e-mails para SQL`** — os e-mails da aba E-mails estruturados
+  pelo mesmo conjunto de regras, com **visão estruturada** antes de exportar
+  (o que está pronto, o que falta, ENCERRADO que viram `UPDATE` de status).
+
+Ambos geram script **idempotente** (reimportar não duplica), com `INSERT
+IGNORE` no cadastro oficial de escolas e **uma instrução por chamado**.
+Nenhum dado sai da sua máquina: o arquivo `.sql` é importado manualmente
+(phpMyAdmin/Workbench/CLI).

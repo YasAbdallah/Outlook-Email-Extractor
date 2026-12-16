@@ -148,22 +148,39 @@ const ROTULO_FALHA =
 const ROTULO_OUTRA_SECAO = /^[ \t]*[^\n:]{1,38}:[^\n]{0,30}(?:\n|$)/m;
 
 function descricaoFalhaNoCorpo(corpo: string): string | null {
+  return secaoRotuladaDoCorpo(corpo, ROTULO_FALHA);
+}
+
+/** Extrai a seção ROTULADA do corpo: do rótulo até a próxima seção
+ * ("Escola: …", "Status: …"); corpo em linha única corta em fronteira de
+ * frase + rótulo. Assinatura removida antes do recorte. */
+function secaoRotuladaDoCorpo(corpo: string, rotulo: RegExp): string | null {
   if (!corpo) return null;
   const semAssinatura = stripSignature(corpo) ?? corpo;
-  const rotulo = ROTULO_FALHA.exec(semAssinatura);
-  if (!rotulo) return null;
-  const resto = semAssinatura.slice(rotulo.index + rotulo[0].length);
-  // A descrição pode ocupar várias linhas: corta na PRÓXIMA seção rotulada
-  // ("Escola: …", "Status: …") — não no primeiro parágrafo.
+  const rotuloM = rotulo.exec(semAssinatura);
+  if (!rotuloM) return null;
+  const resto = semAssinatura.slice(rotuloM.index + rotuloM[0].length);
   let fim = resto.search(ROTULO_OUTRA_SECAO);
-  // Corpo em LINHA ÚNICA (sem \n): corta em fronteira de frase seguida de
-  // rótulo ("… conectado. Status: em atendimento") — mantém a pontuação.
   if (fim < 0) {
     const corteFrase = resto.search(/[.;:!?]\s+[A-Za-zÀ-ÿ][^\n:]{1,38}:\s/i);
     if (corteFrase >= 0) fim = corteFrase + 1;
   }
   const bruto = (fim >= 0 ? resto.slice(0, fim) : resto).trim();
   return stripUiButtonText(bruto) || null;
+}
+
+/** Rótulo do MOTIVO do encerramento (e-mails ENCERRADO/CANCELAMENTO). */
+const ROTULO_MOTIVO = /(?:^|[\n\t ])motivo[ \t]*[:-][ \t]*/i;
+
+/**
+ * Motivo do encerramento: atributo do perfil com chave "motivo"; senão a
+ * seção rotulada "Motivo: …" no corpo. Vai para `descricao_problema` do
+ * chamado no UPDATE dos e-mails ENCERRADO (decisão do responsável).
+ */
+export function valorMotivo(email: EmailRecord): string | null {
+  const porAtributo = valorPorChave(email, /motivo/i);
+  if (porAtributo) return porAtributo;
+  return secaoRotuladaDoCorpo(corpoTexto(email), ROTULO_MOTIVO);
 }
 
 /** Diagnóstico do preenchimento do ESCOPO (log do dashboard — dado real do usuário). */
@@ -191,4 +208,27 @@ export function tituloControle(email: EmailRecord): string {
   const inep = valorInep(email);
   if (inep) return `INEP ${inep}`;
   return stripUiButtonText(email.subject ?? '');
+}
+
+/**
+ * Nome da escola: primeiro atributo com chave "escola"; fora disso, o trecho
+ * do ASSUNTO entre o código INEP e o " - ID <n>" — formato real dos chamados
+ * do NOC: "… INEP 24296317 - CMEI JOANITA ARRUDA CAMARA - ID 2149062 …".
+ */
+export function valorEscola(email: EmailRecord): string | null {
+  const porChave = valorPorChave(email, /escola/i);
+  if (porChave) return porChave;
+  const assunto = stripUiButtonText(email.subject ?? '');
+  const m = /\bINEP\s*\d{8}\s*[-–]\s*(.+?)\s*[-–]\s*ID\s*\d+/i.exec(assunto);
+  return m?.[1]?.trim() || null;
+}
+
+/** UF: só atributo do perfil (não consta no assunto do chamado). */
+export function valorUf(email: EmailRecord): string | null {
+  return valorPorChave(email, /^(uf|estado)$/i);
+}
+
+/** Município: só atributo do perfil (não consta no assunto do chamado). */
+export function valorMunicipio(email: EmailRecord): string | null {
+  return valorPorChave(email, /munic[íi]pio/i);
 }

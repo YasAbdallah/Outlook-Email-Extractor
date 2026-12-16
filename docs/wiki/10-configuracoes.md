@@ -111,3 +111,23 @@ Azure AD e o consentimento de leitura da sua caixa.
   (store `graphAuth` do IndexedDB); nada é enviado para servidores da extensão.
 - **Custo:** nenhum — o uso do Graph não é cobrado; os limites são de
   velocidade (throttling), muito acima do que a varredura usa.
+
+## Acesso ao Banco de dados (API)
+
+No fim da página, o cartão **Acesso ao Banco de dados (API)** conecta a
+extensão ao banco **MySQL `projeto_fust`** (Docker) pela **API local**:
+
+- **Endereço da API** — ex.: `http://localhost:3000` (o serviço `api` do
+  `docker-compose`);
+- **Token da API** — o valor de `API_TOKEN` do arquivo `.env` (campo de
+  senha; nunca versionado);
+- **Testar conexão** — mostra `Conexão OK: N` (N = chamados no banco) ou a
+  falha exata (token errado → `401`; container parado → erro de rede);
+- **Permitir acesso ao endereço** — permissão do navegador para o endereço
+  informado (concedida uma vez; é a permissão explícita exigida pelo MV3).
+
+Com a API configurada, a **aba Controle FUST exibe apenas os dados do
+banco** e o botão **Salvar** do modal grava nele — veja
+[Controle FUST](17-controle-fust.md). Sem configuração, o fluxo local
+(IndexedDB) continua. Nenhum dado de e-mail sai da sua máquina: a API roda
+no seu Docker, na sua rede.

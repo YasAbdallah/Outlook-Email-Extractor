@@ -14,5 +14,4 @@ test-results/
 .impeccable/*
 !.impeccable/critique/
 .worktrees/
-# Credenciais do banco Docker
 .env

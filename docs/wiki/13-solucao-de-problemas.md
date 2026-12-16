@@ -132,6 +132,18 @@ detecções e processamentos.
 | `AADSTS65001: user or admin has not consented` | Falta consentir `Mail.Read`: **API permissions → Grant admin consent**, ou refaça o login aceitando a permissão. |
 | `graph-unauthorized` durante a varredura | Sessão expirada e sem refresh token: clique **Conectar Outlook (Graph)** novamente. |
 
+## Banco de dados (Controle FUST / API)
+
+| Sintoma | Causa provável e correção |
+| --- | --- |
+| **`Conexão OK` não aparece no Testar conexão** | 1) Os containers estão de pé? `docker compose ps` deve listar `db` (healthy) **e** `api`. 2) O endereço é `http://localhost:3000` (sem barra final). 3) O token é o `API_TOKEN` do `.env`. 4) O acesso ao endereço foi **permitido** no botão da própria página (permissão do navegador). |
+| **`API 401 — Token inválido ou ausente`** | O token configurado não é o `API_TOKEN` do `.env` (ou o campo está vazio). Copie o valor de novo e salve. |
+| **`API 503 — Banco indisponível`** | O container `db` não está saudável: `docker compose logs db --tail 20`. Se foi iniciado sem o CSV `escolas.csv`, a carga falha e o banco não sobe — veja `docs/controle-fust-banco.md`. |
+| **Falha de autenticação nos logs da API (`caching_sha2_password`)** | Versão antiga da API sem `allowPublicKeyRetrieval` no pool — atualize o repositório (`git pull`) e recrie o serviço: `docker compose up -d --force-recreate api`. |
+| **A aba Controle FUST não mostra os dados do banco** | A API só é usada quando o **Endereço** está preenchido em Configurações. Sem ele, a aba mantém o fluxo local (IndexedDB). |
+| **`Permitir acesso` não aparece / permissão negada** | O endereço precisa ser uma URL válida (`http://…`). Rejeitou a permissão? Clique no botão de novo e aceite. |
+| **Script SQL falha no import inteiro** | Versão antiga do export (lote único). Exporte de novo — o formato atual grava **uma instrução por chamado**: uma FK falha derruba só a linha dela (`SHOW WARNINGS` lista). |
+
 ## Como obter mais informações
 
 A Auditoria é a fonte de verdade para eventos. Para depuração técnica, observe
