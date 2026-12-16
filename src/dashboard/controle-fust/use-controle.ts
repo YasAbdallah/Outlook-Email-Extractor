@@ -9,6 +9,7 @@ import {
   type HistoricoStatusChamadoRecord,
 } from '@/controle-fust/types';
 import { services } from '@/services';
+import { valorFalha, valorInc, valorInep } from './campos';
 import type { EmailRecord } from '@/shared/types';
 
 /**
@@ -19,8 +20,8 @@ import type { EmailRecord } from '@/shared/types';
  *   rascunho editável; dirty exige confirmação antes de descartar;
  * - número de chamado duplicado vira estado `duplicateNumero` ("chamado já existe — associar?"),
  *   nunca uma quebra;
- * - ESCOPO e nº de chamado nascem dos dados extraídos do e-mail (heurística local — o
- *   use-case é pass-through); nada é gravado no e-mail original.
+ * - ESCOPO, nº de chamado (INC) e INEP nascem dos dados extraídos do e-mail (`./campos`);
+ *   nada é gravado no e-mail original.
  */
 
 /** Rascunho dos campos manuais do formulário (Spec §6.1). */
@@ -63,12 +64,8 @@ export interface ControleFustUiState {
   cancelarDuplicado: () => void;
 }
 
-/** Heurística local: chave de atributo extraído que descreve a falha (ESCOPÔO da spec §6.1). */
-const PADRAO_ESCOPO = /falha|descri|problema|ocorren/i;
-/** Heurística local: chave de atributo extraído que carrega o nº do chamado VIVO. */
-const PADRAO_NUMERO = /chamado|ticket|protocolo/i;
-
-/** Primeiro valor de `attributes` cuja CHAVE casa com o padrão (case-insensitive). */
+/** Genérico: primeiro valor de `attributes` cuja CHAVE casa com o padrão (case-insensitive).
+ *  As regras específicas da aba (INC, INEP, falha) vivem em `./campos`. */
 export function extrairValorPorChave(email: EmailRecord, padrao: RegExp): string | null {
   for (const [chave, valor] of Object.entries(email.attributes)) {
     if (padrao.test(chave) && typeof valor === 'string' && valor.trim()) return valor.trim();
@@ -76,16 +73,23 @@ export function extrairValorPorChave(email: EmailRecord, padrao: RegExp): string
   return null;
 }
 
-/** Pré-preenchimento do formulário a partir dos dados extraídos do e-mail (nunca do banco). */
+/** Pré-preenchimento do formulário a partir dos dados extraídos do e-mail (nunca do banco).
+ *
+ * Decisões do responsável (15/12/2026):
+ * - Nº CHAMADO VIVO = INC extraído (valor com código completo ou chave "inc");
+ * - INEP = extraído, SÓ quando tem exatamente 8 dígitos (fora disso fica manual,
+ *   para não gerar erro de validação ao criar o chamado);
+ * - ESCOPO = descrição de falha extraída (chave "falha"; "descrição" como fallback).
+ */
 export function baselineDoEmail(email: EmailRecord): ChamadoDraft {
   return {
-    numeroChamadoVivo: extrairValorPorChave(email, PADRAO_NUMERO) ?? '',
-    inep: '',
+    numeroChamadoVivo: valorInc(email) ?? '',
+    inep: valorInep(email) ?? '',
     escola: '',
     uf: '',
     municipio: '',
     dataVivo: '',
-    escopo: extrairValorPorChave(email, PADRAO_ESCOPO) ?? '',
+    escopo: valorFalha(email) ?? '',
   };
 }
 
