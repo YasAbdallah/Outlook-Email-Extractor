@@ -1107,7 +1107,10 @@ export function ExportPage() {
   const [selectedColumns, setSelectedColumns] = useState<string[]>([]);
 
   const available = useMemo(() => availableColumns(emails, runs), [emails, runs]);
-  const estruturaMysql = useMemo(() => estruturaExportacaoMysql(emails), [emails]);
+  const estruturaMysql = useMemo(
+    () => estruturaExportacaoMysql(emails, { runs, profiles }),
+    [emails, runs, profiles],
+  );
   const toggleColumn = (id: string): void =>
     setSelectedColumns((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
 
@@ -1159,7 +1162,7 @@ export function ExportPage() {
   /** E-mails da aba E-mails → SQL do banco projeto_fust (mesmas regras de
    * extração do Controle FUST; o dump ignora e-mails sem dados completos). */
   const exportMysqlEmails = async (): Promise<void> => {
-    const dump = emailsToMysqlDump(emails);
+    const dump = emailsToMysqlDump(emails, { runs, profiles });
     if (dump.exportados === 0) {
       setMessage(t('mysqlEmailsNada'));
       return;
@@ -1169,9 +1172,10 @@ export function ExportPage() {
       new Blob([dump.sql], { type: 'text/plain;charset=utf-8' }),
       `emails_projeto_fust-${date}.sql`,
     );
-    setMessage(
-      `${t('mysqlExportado')}: ${dump.exportados}${dump.ignorados > 0 ? ` · ${t('mysqlIgnorados')}: ${dump.ignorados}` : ''}`,
-    );
+    const partes = [`${t('mysqlExportado')}: ${dump.exportados}`];
+    if (dump.encerrados > 0) partes.push(`${t('mysqlEncerrados')}: ${dump.encerrados}`);
+    if (dump.ignorados > 0) partes.push(`${t('mysqlIgnorados')}: ${dump.ignorados}`);
+    setMessage(partes.join(' · '));
   };
 
   const exportRecords = (format: 'json' | 'csv' | 'xlsx'): void => {

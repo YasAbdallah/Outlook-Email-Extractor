@@ -265,3 +265,15 @@ prontos, mas a valida√ß√£o em produ√ß√£o permanece pendente --- veja
   do schema (ignorado e contado).
 - Verificacao: 288 testes unitarios + 4 E2E verdes.
 
+
+## ENCERRADO na visao estruturada ó 2026-12-16
+
+- Titulo da visao estruturada segue a MESMA norma da aba E-mails (buildEmailTitle
+  pelo nome do perfil): canceladosFustVivo ? 'ENCERRADO - INCÖ' (antes tudo
+  aparecia como 'CHAMADO - INCÖ' e o usuario nao reconhecia os encerrados).
+- E-mails ENCERRADO/CANCELAMENTO ficam FORA do SQL: um cancelamento nao
+  sobrescreve o chamado aberto (status/descricao viriam errados). Contados ‡
+  parte ('mysqlEncerrados') e anotados no rodape do script. Regra de status no
+  banco para cancelamentos: EM ABERTO (decisao do responsavel).
+- Verificacao: 289 testes unitarios + 4 E2E verdes.
+

@@ -1,5 +1,5 @@
 import { CHAMADO_FUST_STATUS_DEFAULT, type ChamadoFustRecord } from '@/controle-fust/types';
-import type { EmailRecord } from '@/shared/types';
+import type { EmailRecord, ExtractionProfile, ExtractionRun } from '@/shared/types';
 import {
   tituloControle,
   valorEscola,
@@ -9,6 +9,7 @@ import {
   valorMunicipio,
   valorUf,
 } from '@/dashboard/controle-fust/campos';
+import { buildEmailTitle, profileNamesForEmail } from './index';
 
 /**
  * Exportação dos chamados do Controle FUST para o MySQL do projeto
@@ -68,8 +69,10 @@ export interface MysqlDump {
   sql: string;
   /** Chamados incluídos no dump. */
   exportados: number;
-  /** Chamados ignorados: cadastro INEP incompleto ou sem nº de chamado. */
+  /** Ignorados: sem INC ou sem INEP (não são chamados do schema). */
   ignorados: number;
+  /** ENCERRADO/CANCELAMENTO: fora do SQL (não sobrescrevem o chamado aberto). */
+  encerrados: number;
 }
 
 /** Dump SQL dos chamados do Controle FUST — pronto para importar no MySQL. */
@@ -166,6 +169,7 @@ export function chamadosToMysqlDump(
   return {
     sql: `${cabecalho}${blocoInep}\n${blocoChamados}\n${rodape}`,
     exportados: validos.length,
+    encerrados: 0,
     ignorados,
   };
 }
@@ -194,18 +198,46 @@ export function emailParaLinhaChamado(email: EmailRecord): ChamadoFustRecord {
   };
 }
 
+/** E-mail ENCERRADO/CANCELAMENTO? Pelo PERFIL (nome contém "cancelad"/
+ * "encerrad" — p.ex. `canceladosFustVivo`); sem contexto de perfis, pelo
+ * assunto real do NOC ("CANCELAMENTO DE VISITA TÉCNICA …"). */
+const PADRAO_ENCERRADO = /cancelad|encerrad/i;
+
+export interface ContextoTitulo {
+  runs: readonly ExtractionRun[];
+  profiles: readonly ExtractionProfile[];
+}
+
+function eEmailEncerrado(email: EmailRecord, contexto?: ContextoTitulo): boolean {
+  if (contexto) {
+    const nomes = profileNamesForEmail(email.id, contexto.runs, contexto.profiles);
+    if (nomes.length > 0) return nomes.some((nome) => PADRAO_ENCERRADO.test(nome));
+  }
+  return PADRAO_ENCERRADO.test(email.subject ?? '');
+}
+
 /** Dump SQL a partir dos e-mails da aba E-mails (mesmas regras do chamados).
- * E-mails com status `ignored` NÃO são exportados (decisão do responsável). */
+ * E-mails `ignored` NÃO são exportados; ENCERRADO/CANCELAMENTO ficam FORA do
+ * SQL — um cancelamento não sobrescreve o chamado aberto (status/descrição
+ * viriam do e-mail de cancelamento com valores errados). */
 export function emailsToMysqlDump(
   emails: readonly EmailRecord[],
+  contexto?: ContextoTitulo,
   geradoEm: string = new Date().toISOString(),
 ): MysqlDump {
-  return chamadosToMysqlDump(
-    emails
-      .filter((email) => email.status !== 'ignored')
+  const visiveis = emails.filter((email) => email.status !== 'ignored');
+  const encerrados = visiveis.filter((email) => eEmailEncerrado(email, contexto)).length;
+  const dump = chamadosToMysqlDump(
+    visiveis
+      .filter((email) => !eEmailEncerrado(email, contexto))
       .map((email) => emailParaLinhaChamado(email)),
     geradoEm,
   );
+  const nota =
+    encerrados > 0
+      ? `-- [OEE] ${encerrados} e-mail(s) ENCERRADO/CANCELAMENTO fora do SQL: um cancelamento não sobrescreve o chamado aberto (aguardando regra de status do responsável).\n`
+      : '';
+  return { ...dump, encerrados, sql: `${dump.sql}${nota}` };
 }
 
 /** Linha da visão estruturada ("prontos para a exportação"). */
@@ -232,8 +264,13 @@ export interface EstruturaExportacao {
 }
 
 /** Visão estruturada dos e-mails → linhas do banco (o que o .sql conterá).
- * E-mails com status `ignored` NEM aparecem NEM são exportados. */
-export function estruturaExportacaoMysql(emails: readonly EmailRecord[]): EstruturaExportacao {
+ * E-mails `ignored` NEM aparecem NEM são exportados. Título segue a MESMA
+ * norma da aba E-mails (`buildEmailTitle`): perfil "cancelados/encerrados"
+ * → `ENCERRADO - INC…`; perfil "chamados" → `CHAMADO - INC…`. */
+export function estruturaExportacaoMysql(
+  emails: readonly EmailRecord[],
+  contexto?: ContextoTitulo,
+): EstruturaExportacao {
   const linhas = emails
     .filter((email) => email.status !== 'ignored')
     .map((email) => {
@@ -245,7 +282,9 @@ export function estruturaExportacaoMysql(emails: readonly EmailRecord[]): Estrut
     // inep (carga do CSV) — mostrados como '—' quando ausentes.
     return {
       emailId: email.id,
-      titulo: tituloControle(email),
+      titulo: contexto
+        ? (buildEmailTitle(email.id, contexto.runs, contexto.profiles) ?? tituloControle(email))
+        : tituloControle(email),
       numeroChamadoVivo: chamado.numeroChamadoVivo,
       inep: chamado.inep,
       escola: chamado.escola,

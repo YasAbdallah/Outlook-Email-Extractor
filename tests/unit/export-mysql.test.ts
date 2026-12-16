@@ -11,7 +11,7 @@ import {
 } from '@/export/mysql';
 import { valorEscola, valorUf, valorMunicipio } from '@/dashboard/controle-fust/campos';
 import type { ChamadoFustRecord } from '@/controle-fust/types';
-import type { EmailRecord } from '@/shared/types';
+import type { EmailRecord, ExtractionProfile, ExtractionRun } from '@/shared/types';
 
 const ASSUNTO_REAL =
   'MANUTENÇÃO - SPREAD - INEP 24296317 - CMEI JOANITA ARRUDA CAMARA - ID 2149062 - CHAMADO INC10723129Resumir este email';
@@ -192,14 +192,14 @@ describe('e-mails da aba E-mails → schema (mesmas regras de extração)', () =
   });
 
   it('emailsToMysqlDump gera o MESMO dump do chamados com a linha mapeada', () => {
-    const doEmail = emailsToMysqlDump([emailChamado], '2026-12-16T12:00:00.000Z');
+    const doEmail = emailsToMysqlDump([emailChamado], undefined, '2026-12-16T12:00:00.000Z');
     const doChamado = chamadosToMysqlDump([emailParaLinhaChamado(emailChamado)], '2026-12-16T12:00:00.000Z');
     expect(doEmail.sql).toBe(doChamado.sql);
   });
 
   it('e-mail sem INC não é chamado: ignorado no dump e marcado na visão', () => {
     const semInc = makeEmail({ subject: 'Circular informativa sem código', attributes: {}, originalBodyText: null, normalizedBodyText: null });
-    const dump = emailsToMysqlDump([semInc], '2026-12-16T12:00:00.000Z');
+    const dump = emailsToMysqlDump([semInc], undefined, '2026-12-16T12:00:00.000Z');
     expect(dump.exportados).toBe(0);
     expect(dump.ignorados).toBe(1);
     const estrutura = estruturaExportacaoMysql([semInc]);
@@ -227,9 +227,55 @@ describe('e-mails da aba E-mails → schema (mesmas regras de extração)', () =
     const estrutura = estruturaExportacaoMysql([completo]);
     expect(estrutura.linhas[0]?.pronto).toBe(true);
     expect(estrutura.prontos).toBe(1);
-    const dump = emailsToMysqlDump([completo], '2026-12-16T12:00:00.000Z');
+    const dump = emailsToMysqlDump([completo], undefined, '2026-12-16T12:00:00.000Z');
     expect(dump.exportados).toBe(1);
     expect(dump.sql).toContain("'DF', 'Brasília', ''");
+  });
+
+  it('e-mail ENCERRADO/CANCELAMENTO aparece na visão com o título da norma e fica FORA do SQL', () => {
+    const cancelado = makeEmail({
+      subject: 'CANCELAMENTO DE VISITA TÉCNICA - INEP 24296317 - CMEI TESTE - ID 2149062 - CHAMADO INC10723129',
+      attributes: { 'UF': 'DF', 'Município': 'Brasília' },
+      normalizedBodyText: 'CANCELAMENTO DA VISITA TÉCNICA.',
+    });
+    // Perfil "cancelados…" é o que dá a norma do título (mesma regra da aba E-mails).
+    const run: ExtractionRun = {
+      id: 'run-1',
+      emailId: cancelado.id,
+      profileId: 'perfil-cancelados',
+      profileVersion: 1,
+      startedAt: '2026-12-16T10:00:00.000Z',
+      finishedAt: '2026-12-16T10:00:01.000Z',
+      status: 'completed',
+      methodSummary: [],
+      results: [
+        {
+          key: 'inc',
+          label: 'INC',
+          value: 'CHAMADO INC10723129',
+          rawValue: 'CHAMADO INC10723129',
+          originalValue: 'CHAMADO INC10723129',
+          method: 'regex',
+          validationStatus: 'valid',
+          manuallyEdited: false,
+          editedAt: null,
+        },
+      ],
+      validationSummary: { valid: 1, invalid: 0, missing: 0 },
+      errorSummary: null,
+    };
+    const perfil = { id: 'perfil-cancelados', name: 'canceladosFustVivo' } as unknown as ExtractionProfile;
+    const contexto = { runs: [run], profiles: [perfil] };
+
+    const estrutura = estruturaExportacaoMysql([cancelado], contexto);
+    expect(estrutura.linhas).toHaveLength(1);
+    expect(estrutura.linhas[0]?.titulo).toBe('ENCERRADO - CHAMADO INC10723129');
+
+    const dump = emailsToMysqlDump([cancelado], contexto, '2026-12-16T12:00:00.000Z');
+    expect(dump.exportados).toBe(0);
+    expect(dump.encerrados).toBe(1);
+    expect(dump.sql).toContain('ENCERRADO/CANCELAMENTO fora do SQL');
+    expect(dump.sql).not.toContain('INSERT INTO chamados');
   });
 
   it('e-mail com status ignored NEM aparece na visão NEM vai para o dump', () => {
@@ -242,7 +288,7 @@ describe('e-mails da aba E-mails → schema (mesmas regras de extração)', () =
     const estrutura = estruturaExportacaoMysql([ignorado]);
     expect(estrutura.linhas).toHaveLength(0);
     expect(estrutura.prontos).toBe(0);
-    const dump = emailsToMysqlDump([ignorado], '2026-12-16T12:00:00.000Z');
+    const dump = emailsToMysqlDump([ignorado], undefined, '2026-12-16T12:00:00.000Z');
     expect(dump.exportados).toBe(0);
     expect(dump.ignorados).toBe(0);
     expect(dump.sql).not.toContain('INC10723129');
