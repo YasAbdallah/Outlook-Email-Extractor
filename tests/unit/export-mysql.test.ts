@@ -232,11 +232,11 @@ describe('e-mails da aba E-mails → schema (mesmas regras de extração)', () =
     expect(dump.sql).toContain("'DF', 'Brasília', ''");
   });
 
-  it('e-mail ENCERRADO/CANCELAMENTO aparece na visão com o título da norma e fica FORA do SQL', () => {
+  it('e-mail ENCERRADO gera UPDATE: status NORMALIZADO e descricao_problema = Motivo', () => {
     const cancelado = makeEmail({
       subject: 'CANCELAMENTO DE VISITA TÉCNICA - INEP 24296317 - CMEI TESTE - ID 2149062 - CHAMADO INC10723129',
       attributes: { 'UF': 'DF', 'Município': 'Brasília' },
-      normalizedBodyText: 'CANCELAMENTO DA VISITA TÉCNICA.',
+      normalizedBodyText: 'CANCELAMENTO DA VISITA TÉCNICA.\n\nMotivo: Equipamento normalizado após intervenção.',
     });
     // Perfil "cancelados…" é o que dá a norma do título (mesma regra da aba E-mails).
     const run: ExtractionRun = {
@@ -270,12 +270,45 @@ describe('e-mails da aba E-mails → schema (mesmas regras de extração)', () =
     const estrutura = estruturaExportacaoMysql([cancelado], contexto);
     expect(estrutura.linhas).toHaveLength(1);
     expect(estrutura.linhas[0]?.titulo).toBe('ENCERRADO - CHAMADO INC10723129');
+    // UPDATE não exige INEP: só o INC do chamado a atualizar.
+    expect(estrutura.linhas[0]?.pronto).toBe(true);
+    expect(estrutura.linhas[0]?.escopo).toBe('Equipamento normalizado após intervenção.');
 
     const dump = emailsToMysqlDump([cancelado], contexto, '2026-12-16T12:00:00.000Z');
     expect(dump.exportados).toBe(0);
     expect(dump.encerrados).toBe(1);
-    expect(dump.sql).toContain('ENCERRADO/CANCELAMENTO fora do SQL');
+    expect(dump.sql).toContain('UPDATE chamados');
+    expect(dump.sql).toContain(
+      "SET status_codigo = 'NORMALIZADO', descricao_problema = 'Equipamento normalizado após intervenção.'",
+    );
+    expect(dump.sql).toContain("WHERE numero_chamado_vivo = 'INC10723129';");
     expect(dump.sql).not.toContain('INSERT INTO chamados');
+  });
+
+  it('e-mail ENCERRADO sem Motivo: UPDATE muda SÓ o status (falha original preservada)', () => {
+    const cancelado = makeEmail({
+      subject: 'CANCELAMENTO DE VISITA TÉCNICA - CHAMADO INC99887766',
+      attributes: {},
+      normalizedBodyText: 'CANCELAMENTO DA VISITA TÉCNICA.',
+    });
+    const dump = emailsToMysqlDump([cancelado], undefined, '2026-12-16T12:00:00.000Z');
+    expect(dump.encerrados).toBe(1);
+    expect(dump.sql).toContain(
+      "SET status_codigo = 'NORMALIZADO'\n  WHERE numero_chamado_vivo = 'INC99887766';",
+    );
+  });
+
+  it('e-mail ENCERRADO sem INC: ignorado (não há chamado a atualizar)', () => {
+    const semInc = makeEmail({
+      subject: 'CANCELAMENTO DE VISITA TÉCNICA sem código',
+      attributes: {},
+      originalBodyText: null,
+      normalizedBodyText: null,
+    });
+    const dump = emailsToMysqlDump([semInc], undefined, '2026-12-16T12:00:00.000Z');
+    expect(dump.encerrados).toBe(0);
+    expect(dump.ignorados).toBe(1);
+    expect(dump.sql).not.toContain('UPDATE chamados');
   });
 
   it('e-mail com status ignored NEM aparece na visão NEM vai para o dump', () => {

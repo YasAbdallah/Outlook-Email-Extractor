@@ -6,6 +6,7 @@ import {
   valorFalha,
   valorInc,
   valorInep,
+  valorMotivo,
   valorMunicipio,
   valorUf,
 } from '@/dashboard/controle-fust/campos';
@@ -33,6 +34,9 @@ import { buildEmailTitle, profileNamesForEmail } from './index';
  *   oficial; TODOS os e-mails concluídos com INC + INEP são exportados
  *   (decisão do responsável, 16/12/2026);
  * - E-mail sem INC ou sem INEP não é chamado do schema → ignorado e contado;
+ * - ENCERRADO/CANCELAMENTO → UPDATE no chamado EXISTENTE: status NORMALIZADO
+ *   e descricao_problema = Motivo do e-mail (decisão do responsável,
+ *   16/12/2026); sem Motivo, só o status — a falha original é preservada.
  * - `inep.endereco` não é capturado pela extensão → `''` (NOT NULL satisfeito;
  *   o responsável complementa no banco).
  */
@@ -71,7 +75,7 @@ export interface MysqlDump {
   exportados: number;
   /** Ignorados: sem INC ou sem INEP (não são chamados do schema). */
   ignorados: number;
-  /** ENCERRADO/CANCELAMENTO: fora do SQL (não sobrescrevem o chamado aberto). */
+  /** ENCERRADO/CANCELAMENTO: UPDATEs no chamado existente (status NORMALIZADO). */
   encerrados: number;
 }
 
@@ -201,7 +205,7 @@ export function emailParaLinhaChamado(email: EmailRecord): ChamadoFustRecord {
 /** E-mail ENCERRADO/CANCELAMENTO? Pelo PERFIL (nome contém "cancelad"/
  * "encerrad" — p.ex. `canceladosFustVivo`); sem contexto de perfis, pelo
  * assunto real do NOC ("CANCELAMENTO DE VISITA TÉCNICA …"). */
-const PADRAO_ENCERRADO = /cancelad|encerrad/i;
+const PADRAO_ENCERRADO = /cancelamen|cancelad|encerrad/i;
 
 export interface ContextoTitulo {
   runs: readonly ExtractionRun[];
@@ -226,18 +230,50 @@ export function emailsToMysqlDump(
   geradoEm: string = new Date().toISOString(),
 ): MysqlDump {
   const visiveis = emails.filter((email) => email.status !== 'ignored');
-  const encerrados = visiveis.filter((email) => eEmailEncerrado(email, contexto)).length;
+  const encerradoEmails = visiveis.filter((email) => eEmailEncerrado(email, contexto));
   const dump = chamadosToMysqlDump(
     visiveis
       .filter((email) => !eEmailEncerrado(email, contexto))
       .map((email) => emailParaLinhaChamado(email)),
     geradoEm,
   );
-  const nota =
-    encerrados > 0
-      ? `-- [OEE] ${encerrados} e-mail(s) ENCERRADO/CANCELAMENTO fora do SQL: um cancelamento não sobrescreve o chamado aberto (aguardando regra de status do responsável).\n`
-      : '';
-  return { ...dump, encerrados, sql: `${dump.sql}${nota}` };
+
+  // 3) ENCERRADO/CANCELAMENTO → UPDATE no chamado EXISTENTE: status
+  //    NORMALIZADO (decisão do responsável) e descricao_problema = o Motivo
+  //    do e-mail. Sem Motivo: só o status (a falha original é preservada).
+  //    Chamado inexistente no banco: 0 linhas alteradas (inofensivo).
+  const alvos = encerradoEmails
+    .map((email) => ({ email, inc: valorInc(email) }))
+    .filter((alvo): alvo is { email: EmailRecord; inc: string } => alvo.inc !== null);
+  const instrucoes = alvos.map(({ email, inc }) => {
+    const motivo = valorMotivo(email);
+    const sets = motivo
+      ? `status_codigo = 'NORMALIZADO', descricao_problema = ${sqlText(motivo)}`
+      : `status_codigo = 'NORMALIZADO'`;
+    return [
+      'UPDATE chamados',
+      `  SET ${sets}`,
+      `  WHERE numero_chamado_vivo = ${sqlLiteral(inc)};`,
+    ].join('\n');
+  });
+  const blocoEncerrados =
+    instrucoes.length === 0
+      ? ''
+      : [
+          '-- 3) E-mails ENCERRADO/CANCELAMENTO — atualizam o chamado EXISTENTE:',
+          '--    status NORMALIZADO (decisão do responsável) e descricao_problema',
+          '--    = o Motivo do e-mail (sem Motivo: só o status, a falha original',
+          '--    é preservada). Chamado inexistente no banco: 0 linhas alteradas.',
+          instrucoes.join('\n\n'),
+          '',
+        ].join('\n');
+
+  return {
+    ...dump,
+    sql: `${dump.sql}${blocoEncerrados}`,
+    ignorados: dump.ignorados + (encerradoEmails.length - alvos.length),
+    encerrados: alvos.length,
+  };
 }
 
 /** Linha da visão estruturada ("prontos para a exportação"). */
@@ -275,9 +311,12 @@ export function estruturaExportacaoMysql(
     .filter((email) => email.status !== 'ignored')
     .map((email) => {
     const chamado = emailParaLinhaChamado(email);
+    const encerrado = eEmailEncerrado(email, contexto);
     const faltando: string[] = [];
     if (!chamado.numeroChamadoVivo.trim()) faltando.push('Nº chamado (INC)');
-    if (!chamado.inep?.trim()) faltando.push('INEP');
+    // E-mails ENCERRADO geram UPDATE no chamado EXISTENTE (status NORMALIZADO
+    // + descricao_problema = Motivo): INEP NÃO é exigido.
+    if (!encerrado && !chamado.inep?.trim()) faltando.push('INEP');
     // Escola/UF/município NÃO bloqueiam: valem do cadastro oficial da tabela
     // inep (carga do CSV) — mostrados como '—' quando ausentes.
     return {
@@ -291,7 +330,7 @@ export function estruturaExportacaoMysql(
       uf: chamado.uf,
       municipio: chamado.municipio,
       recebidoEm: email.receivedAt ?? email.sentAt,
-      escopo: chamado.escopo,
+      escopo: encerrado ? valorMotivo(email) : chamado.escopo,
       pronto: faltando.length === 0,
       faltando,
     };

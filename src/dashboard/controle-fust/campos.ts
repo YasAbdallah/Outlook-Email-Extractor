@@ -148,22 +148,39 @@ const ROTULO_FALHA =
 const ROTULO_OUTRA_SECAO = /^[ \t]*[^\n:]{1,38}:[^\n]{0,30}(?:\n|$)/m;
 
 function descricaoFalhaNoCorpo(corpo: string): string | null {
+  return secaoRotuladaDoCorpo(corpo, ROTULO_FALHA);
+}
+
+/** Extrai a seção ROTULADA do corpo: do rótulo até a próxima seção
+ * ("Escola: …", "Status: …"); corpo em linha única corta em fronteira de
+ * frase + rótulo. Assinatura removida antes do recorte. */
+function secaoRotuladaDoCorpo(corpo: string, rotulo: RegExp): string | null {
   if (!corpo) return null;
   const semAssinatura = stripSignature(corpo) ?? corpo;
-  const rotulo = ROTULO_FALHA.exec(semAssinatura);
-  if (!rotulo) return null;
-  const resto = semAssinatura.slice(rotulo.index + rotulo[0].length);
-  // A descrição pode ocupar várias linhas: corta na PRÓXIMA seção rotulada
-  // ("Escola: …", "Status: …") — não no primeiro parágrafo.
+  const rotuloM = rotulo.exec(semAssinatura);
+  if (!rotuloM) return null;
+  const resto = semAssinatura.slice(rotuloM.index + rotuloM[0].length);
   let fim = resto.search(ROTULO_OUTRA_SECAO);
-  // Corpo em LINHA ÚNICA (sem \n): corta em fronteira de frase seguida de
-  // rótulo ("… conectado. Status: em atendimento") — mantém a pontuação.
   if (fim < 0) {
     const corteFrase = resto.search(/[.;:!?]\s+[A-Za-zÀ-ÿ][^\n:]{1,38}:\s/i);
     if (corteFrase >= 0) fim = corteFrase + 1;
   }
   const bruto = (fim >= 0 ? resto.slice(0, fim) : resto).trim();
   return stripUiButtonText(bruto) || null;
+}
+
+/** Rótulo do MOTIVO do encerramento (e-mails ENCERRADO/CANCELAMENTO). */
+const ROTULO_MOTIVO = /(?:^|[\n\t ])motivo[ \t]*[:-][ \t]*/i;
+
+/**
+ * Motivo do encerramento: atributo do perfil com chave "motivo"; senão a
+ * seção rotulada "Motivo: …" no corpo. Vai para `descricao_problema` do
+ * chamado no UPDATE dos e-mails ENCERRADO (decisão do responsável).
+ */
+export function valorMotivo(email: EmailRecord): string | null {
+  const porAtributo = valorPorChave(email, /motivo/i);
+  if (porAtributo) return porAtributo;
+  return secaoRotuladaDoCorpo(corpoTexto(email), ROTULO_MOTIVO);
 }
 
 /** Diagnóstico do preenchimento do ESCOPO (log do dashboard — dado real do usuário). */

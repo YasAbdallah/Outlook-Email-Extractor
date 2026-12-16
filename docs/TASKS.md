@@ -277,3 +277,16 @@ prontos, mas a valida√ß√£o em produ√ß√£o permanece pendente --- veja
   banco para cancelamentos: EM ABERTO (decisao do responsavel).
 - Verificacao: 289 testes unitarios + 4 E2E verdes.
 
+
+## ENCERRADO ? UPDATE com status NORMALIZADO e Motivo ó 2026-12-16
+
+- E-mails ENCERRADO/CANCELAMENTO geram UPDATE no chamado EXISTENTE (por
+  numero_chamado_vivo): status_codigo = 'NORMALIZADO' e descricao_problema =
+  o Motivo do e-mail (decisao do responsavel).
+- valorMotivo (campos.ts): atributo do perfil com chave 'motivo'; senao a
+  secao rotulada 'Motivo: Ö' no corpo (mesma tecnica da descricao de falha).
+- Sem Motivo: UPDATE muda SO o status ó a falha original e preservada.
+- Sem INC: ignorado (nao ha chamado a atualizar). Visao: pronto = INC; INEP
+  nao e exigido para UPDATE; coluna descricao da falha mostra o Motivo.
+- Verificacao: 291 testes unitarios + 4 E2E verdes.
+
