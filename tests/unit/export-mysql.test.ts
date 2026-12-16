@@ -89,10 +89,10 @@ describe('chamadosToMysqlDump (schema projeto_fust)', () => {
       "('24296317', 'CMEI JOANITA ARRUDA CAMARA', 'DF', 'Brasília', '')",
     );
     expect(dump.sql).toContain(
-      'INSERT INTO chamados (id_inep, numero_chamado_vivo, data_vivo, status_codigo, descricao_problema) VALUES',
+      'INSERT INTO chamados (id_inep, numero_chamado_vivo, data_vivo, status_codigo, descricao_problema)',
     );
     expect(dump.sql).toContain(
-      "(SELECT id FROM inep WHERE inep = '24296317'), 'INC10723129', '2026-12-15', 'PENDENTE AGENDAMENTO', 'FW Down, favor verificar infra, bem como se o equipamento está ligado/conectado.')",
+      "VALUES ((SELECT id FROM inep WHERE inep = '24296317'), 'INC10723129', '2026-12-15', 'PENDENTE AGENDAMENTO', 'FW Down, favor verificar infra, bem como se o equipamento está ligado/conectado.')",
     );
     expect(dump.exportados).toBe(1);
     expect(dump.ignorados).toBe(0);
@@ -122,19 +122,30 @@ describe('chamadosToMysqlDump (schema projeto_fust)', () => {
     expect(dump.sql).toContain("'INC10723129', NULL, 'PENDENTE AGENDAMENTO', NULL)");
   });
 
-  it('chamado sem cadastro INEP completo é IGNORADO e contado (nunca INSERT inválido)', () => {
+  it('chamado SEM escola/uf/município é EXPORTADO (cadastro oficial responde pela escola)', () => {
     const dump = chamadosToMysqlDump([
-      makeChamado(),
-      makeChamado({ id: 'chamado-2', numeroChamadoVivo: 'INC2', uf: null }),
-      makeChamado({ id: 'chamado-3', numeroChamadoVivo: 'INC3', municipio: '' }),
-      makeChamado({ id: 'chamado-4', numeroChamadoVivo: 'INC4', inep: null }),
+      makeChamado({ escola: null, uf: null, municipio: null }),
     ]);
     expect(dump.exportados).toBe(1);
-    expect(dump.ignorados).toBe(3);
-    expect(dump.sql).toContain('-- [OEE] 3 chamado(s) ignorado(s)');
-    expect(dump.sql).not.toContain("'INC2'");
+    expect(dump.ignorados).toBe(0);
+    // Sem cadastro completo, a escola NÃO entra no INSERT IGNORE de inep:
+    expect(dump.sql).not.toContain("'CMEI JOANITA ARRUDA CAMARA'");
+    // …mas o chamado tem a própria instrução (a FK pega o id do cadastro oficial):
+    expect(dump.sql).toContain(
+      "VALUES ((SELECT id FROM inep WHERE inep = '24296317'), 'INC10723129'",
+    );
+  });
+
+  it('e-mail sem INC ou sem INEP → ignorado e contado (nunca INSERT inválido)', () => {
+    const dump = chamadosToMysqlDump([
+      makeChamado(),
+      makeChamado({ id: 'chamado-2', numeroChamadoVivo: '', inep: '24296317' }),
+      makeChamado({ id: 'chamado-3', numeroChamadoVivo: 'INC3', inep: null }),
+    ]);
+    expect(dump.exportados).toBe(1);
+    expect(dump.ignorados).toBe(2);
+    expect(dump.sql).toContain('-- [OEE] 2 e-mail(s) ignorado(s)');
     expect(dump.sql).not.toContain("'INC3'");
-    expect(dump.sql).not.toContain("'INC4'");
   });
 
   it('sem chamados válidos: blocos comentados, nenhum INSERT', () => {
@@ -196,18 +207,18 @@ describe('e-mails da aba E-mails → schema (mesmas regras de extração)', () =
     expect(estrutura.linhas[0]?.faltando).toContain('Nº chamado (INC)');
   });
 
-  it('visão estruturada marca pronto/incompleto com os campos faltantes', () => {
+  it('visão estruturada: INC + INEP bastam (escola/uf/município valem do cadastro oficial)', () => {
     const estrutura = estruturaExportacaoMysql([emailChamado]);
     const linha = estrutura.linhas[0];
     expect(linha?.titulo).toBe('CHAMADO - INC10723129');
-    // escola vem do assunto, mas UF/Município não constam no e-mail: incompleto.
-    expect(linha?.pronto).toBe(false);
-    expect(linha?.faltando).toEqual(['UF', 'Município']);
-    expect(estrutura.prontos).toBe(0);
-    expect(estrutura.incompletos).toBe(1);
+    // UF/Município ausentes NÃO bloqueiam: a escola está no cadastro oficial.
+    expect(linha?.pronto).toBe(true);
+    expect(linha?.faltando).toEqual([]);
+    expect(estrutura.prontos).toBe(1);
+    expect(estrutura.incompletos).toBe(0);
   });
 
-  it('com atributos de UF/município do perfil: linha fica PRONTA', () => {
+  it('com atributos de UF/município do perfil: escola entra no cadastro do dump', () => {
     const completo = makeEmail({
       subject: ASSUNTO_REAL,
       attributes: { 'UF': 'DF', 'Município': 'Brasília' },

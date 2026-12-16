@@ -23,10 +23,17 @@ import {
  * Decisões (registradas — docs/AGENTS.md §2/§3):
  * - `id_inep` via subselect `(SELECT id FROM inep WHERE inep = '…')`: a FK
  *   fica correta sem conhecer IDs locais;
+ * - inep via INSERT IGNORE: se o INEP já existe no cadastro oficial (tabela
+ *   carregada do CSV de escolas), a linha é PULADA — sem conflito, sem
+ *   duplicidade e sem alterar dados oficiais;
+ * - chamados: UMA instrução por chamado — INEP fora do cadastro oficial
+ *   derruba só a instrução daquele chamado no import, não o script todo;
+ * - Escola/UF/município NÃO são exigidos do e-mail: valem do cadastro
+ *   oficial; TODOS os e-mails concluídos com INC + INEP são exportados
+ *   (decisão do responsável, 16/12/2026);
+ * - E-mail sem INC ou sem INEP não é chamado do schema → ignorado e contado;
  * - `inep.endereco` não é capturado pela extensão → `''` (NOT NULL satisfeito;
- *   o responsável complementa no banco);
- * - Chamado SEM cadastro INEP completo (inep/escola/uf/município — colunas
- *   NOT NULL + CHECK de uf) é IGNORADO e contado: nunca gera INSERT inválido.
+ *   o responsável complementa no banco).
  */
 
 /** Escapa um literal SQL (backslash e aspas simples dobradas). */
@@ -82,13 +89,21 @@ export function chamadosToMysqlDump(
     '',
   ].join('\n');
 
-  const validos = chamados.filter((chamado) => inepCompleto(chamado) && chamado.numeroChamadoVivo.trim());
+  const validos = chamados.filter(
+    (chamado) => chamado.inep?.trim() && chamado.numeroChamadoVivo.trim(),
+  );
   const ignorados = chamados.length - validos.length;
 
   // Cadastro das escolas — DEDUPLICADO por código INEP (uk_inep_codigo).
+  // SOMENTE escolas com cadastro completo entram no INSERT IGNORE: escola/
+  // uf/município ausentes ficam por conta do CADASTRO OFICIAL da tabela
+  // (carga do CSV de escolas) — a ausência NÃO exclui o chamado (decisão do
+  // responsável: todos os e-mails concluídos com INC+INEP são exportados).
   const escolas = new Map<string, ChamadoFustRecord>();
   for (const chamado of validos) {
-    if (!escolas.has(chamado.inep!.trim())) escolas.set(chamado.inep!.trim(), chamado);
+    if (inepCompleto(chamado) && !escolas.has(chamado.inep!.trim())) {
+      escolas.set(chamado.inep!.trim(), chamado);
+    }
   }
   const linhasInep = [...escolas.values()].map((chamado) => {
     return [
@@ -114,28 +129,39 @@ export function chamadosToMysqlDump(
           '',
         ].join('\n');
 
-  const linhasChamados = validos.map((chamado) => {
-    return [
+  const instrucoesChamados = validos.map((chamado) => {
+    const valores = [
       `(SELECT id FROM inep WHERE inep = ${sqlLiteral(chamado.inep!.trim())})`,
       sqlLiteral(chamado.numeroChamadoVivo.trim()),
       sqlDate(chamado.dataVivo),
       sqlLiteral(chamado.statusCodigo),
       sqlText(chamado.escopo),
-    ].join(', ') + ')';
+    ].join(', ');
+    // UMA instrução por chamado: se o INEP não estiver no cadastro oficial,
+    // só a instrução daquele chamado falha no import — os demais seguem.
+    return [
+      'INSERT INTO chamados (id_inep, numero_chamado_vivo, data_vivo, status_codigo, descricao_problema)',
+      `  VALUES (${valores})`,
+      '  ON DUPLICATE KEY UPDATE data_vivo = VALUES(data_vivo), status_codigo = VALUES(status_codigo), descricao_problema = VALUES(descricao_problema);',
+    ].join('\n');
   });
 
   const blocoChamados =
-    linhasChamados.length === 0
+    instrucoesChamados.length === 0
       ? '-- (nenhum chamado para importar)'
       : [
-          '-- 2) Chamados (descrição da falha em descricao_problema — spec §6.1)',
-          'INSERT INTO chamados (id_inep, numero_chamado_vivo, data_vivo, status_codigo, descricao_problema) VALUES',
-          linhasChamados.map((linha) => `  ${linha}`).join(',\n'),
-          'ON DUPLICATE KEY UPDATE data_vivo = VALUES(data_vivo), status_codigo = VALUES(status_codigo), descricao_problema = VALUES(descricao_problema);',
+          '-- 2) Chamados — UMA instrução por chamado:',
+          '--    • número repetido ATUALIZA (ON DUPLICATE KEY UPDATE);',
+          '--    • INEP fora do cadastro oficial → só a instrução daquele chamado',
+          '--      falha no import (os demais seguem; SHOW WARNINGS lista quais).',
+          instrucoesChamados.join('\n\n'),
           '',
         ].join('\n');
 
-  const rodape = ignorados > 0 ? `-- [OEE] ${ignorados} chamado(s) ignorado(s): cadastro INEP incompleto (escola/uf/município ausentes). Complete no modal e reexporte.\n` : '';
+  const rodape =
+    ignorados > 0
+      ? `-- [OEE] ${ignorados} e-mail(s) ignorado(s): sem nº de chamado (INC) ou sem INEP — não são chamados do schema.\n`
+      : '';
 
   return {
     sql: `${cabecalho}${blocoInep}\n${blocoChamados}\n${rodape}`,
@@ -215,9 +241,8 @@ export function estruturaExportacaoMysql(emails: readonly EmailRecord[]): Estrut
     const faltando: string[] = [];
     if (!chamado.numeroChamadoVivo.trim()) faltando.push('Nº chamado (INC)');
     if (!chamado.inep?.trim()) faltando.push('INEP');
-    if (!chamado.escola?.trim()) faltando.push('Escola');
-    if (!chamado.uf?.trim()) faltando.push('UF');
-    if (!chamado.municipio?.trim()) faltando.push('Município');
+    // Escola/UF/município NÃO bloqueiam: valem do cadastro oficial da tabela
+    // inep (carga do CSV) — mostrados como '—' quando ausentes.
     return {
       emailId: email.id,
       titulo: tituloControle(email),

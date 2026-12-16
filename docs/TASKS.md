@@ -254,3 +254,14 @@ prontos, mas a validação em produção permanece pendente --- veja
   exportados (decisao do responsavel).
 - Verificacao: 287 testes unitarios + 4 E2E verdes.
 
+
+## Lista inclui todos os concluidos � 2026-12-16
+
+- Dump inclui TODOS os e-mails com INC + INEP (escola/uf/municipio nao sao
+  exigidos do e-mail � valem do cadastro oficial da tabela inep, carga do CSV).
+- Uma instrucao SQL por chamado: INEP fora do cadastro oficial derruba so a
+  instrucao daquele chamado no import (o lote abortava o script inteiro).
+- Visao estruturada: 'Pronto' = INC + INEP presentes; sem INC/INEP nao e chamado
+  do schema (ignorado e contado).
+- Verificacao: 288 testes unitarios + 4 E2E verdes.
+
