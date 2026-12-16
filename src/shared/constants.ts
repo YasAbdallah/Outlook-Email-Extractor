@@ -25,6 +25,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   graphEnabled: false,
   graphClientId: '',
   graphTenant: 'common',
+  bdApiBaseUrl: '',
+  bdApiToken: '',
 };
 
 /** Microsoft Graph: endpoints, escopos e limites da varredura em massa. */

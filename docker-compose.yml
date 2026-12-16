@@ -1,0 +1,52 @@
+# Banco de dados do Controle FUST (projeto_fust) - MySQL 8.0 Community
+# Primeira inicializacao executa db/init na ordem:
+#   01-schema.sql       schema (copia do documento com patch de 3 FKs, ver
+#                       docs/controle-fust-banco.md)
+#   02-carga-inep.sql   carga da tabela inep a partir do CSV
+# + API HTTP de acesso (servico api): GET/POST /chamados com token
+# Credenciais em .env (gitignored).
+services:
+  db:
+    image: mysql:8.0
+    container_name: projeto_fust_db
+    command: --secure-file-priv=/data
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: projeto_fust
+      MYSQL_USER: projeto_fust
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    ports:
+      - "3306:3306"
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+      - ./docs/formulario_controle:/data
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
+
+  api:
+    image: node:20-alpine
+    container_name: projeto_fust_api
+    working_dir: /app
+    environment:
+      API_PORT: 3000
+      API_TOKEN: ${API_TOKEN}
+      MYSQL_HOST: db
+      MYSQL_USER: projeto_fust
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_DATABASE: projeto_fust
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./api:/app
+    depends_on:
+      db:
+        condition: service_healthy
+    command: sh -c "npm install --omit=dev --no-audit --no-fund && node server.mjs"
+
+volumes:
+  db_data:

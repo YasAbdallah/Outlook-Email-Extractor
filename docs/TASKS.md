@@ -290,3 +290,19 @@ prontos, mas a validação em produção permanece pendente --- veja
   nao e exigido para UPDATE; coluna descricao da falha mostra o Motivo.
 - Verificacao: 291 testes unitarios + 4 E2E verdes.
 
+
+## API do banco + Controle FUST lendo do BD � 2026-12-16
+
+- API HTTP (api/server.mjs, express+mysql2, servico 'api' no compose, porta
+  3000): GET /health, GET /chamados (JOIN inep), POST /chamados (upsert por
+  INC; INSERT IGNORE no cadastro oficial; status validado contra a tabela
+  status_chamado). SQL sempre parametrizado; token obrigatorio (x-api-token).
+- Configuracoes: Endereco da API + Token + Testar conexao + botao de
+  permissao do endereco (optional_host_permissions http://*/* no manifest).
+- Aba Controle FUST: com a API configurada exibe APENAS os dados do banco;
+  sem configuracao mantem o fluxo local. Salvar do modal grava no banco
+  (POST best-effort, falha registrada sem desfazer o local).
+- Cliente (services/bd-api.ts): resposta validada com Zod; erro tipado.
+- Replicado da branch 2026-12-16-docker-mysql-projeto-fust (commit 56753b3).
+- Verificacao: 300 testes unitarios + 4 E2E verdes (master).
+

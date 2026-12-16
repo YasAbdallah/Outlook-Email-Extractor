@@ -222,6 +222,13 @@ export const ExtensionSettingsSchema = z.object({
   graphClientId: z.string().max(100),
   /** Tenant do endpoint OAuth: `common`, `organizations`, `consumers` ou o ID/domínio do tenant. */
   graphTenant: z.string().max(100).default('common'),
+  /**
+   * API do Banco de dados (MySQL `projeto_fust` via HTTP — docker-compose,
+   * serviço `api`). A aba Controle FUST exibe os dados DELES quando
+   * configurados; o token autentica via header `x-api-token`.
+   */
+  bdApiBaseUrl: z.string().max(300).default(''),
+  bdApiToken: z.string().max(300).default(''),
 });
 
 /** Estado de autenticação do Microsoft Graph (token + refresh, um por instalação). */

@@ -26,6 +26,7 @@ import {
   type ExportColumn,
 } from '@/export';
 import { chamadosToMysqlDump, emailsToMysqlDump, estruturaExportacaoMysql } from '@/export/mysql';
+import { origemDaApi, testarConexaoBanco } from '@/services/bd-api';
 import { ChamadosFustRepository } from '@/controle-fust/repository-chamado';
 import { effectiveProfileIds } from '@/core/rules/matcher';
 import { WayBand, WayCount } from '@/ui/components';
@@ -1360,6 +1361,24 @@ export function SettingsPage() {
   const t = useT();
   const settings = useUiStore((state) => state.settings);
   const update = useUiStore((state) => state.updateSettings);
+  const [apiMessage, setApiMessage] = useState<string | null>(null);
+  const testarApi = async (): Promise<void> => {
+    try {
+      const total = await testarConexaoBanco(settings.bdApiBaseUrl, settings.bdApiToken);
+      setApiMessage(`${t('bdApiOk')}: ${total}`);
+    } catch (error) {
+      setApiMessage(`${t('bdApiFalha')}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const concederAcessoApi = async (): Promise<void> => {
+    const origem = origemDaApi(settings.bdApiBaseUrl);
+    if (!origem || typeof chrome === 'undefined' || !chrome.permissions) {
+      setApiMessage(t('bdApiFalha'));
+      return;
+    }
+    const concedido = await chrome.permissions.request({ origins: [`${origem}/*`] });
+    setApiMessage(concedido ? t('bdApiPermitido') : t('bdApiNegado'));
+  };
   return (
     <Card>
       <CardHeader><CardTitle>{t('settings')}</CardTitle></CardHeader>
@@ -1400,6 +1419,35 @@ export function SettingsPage() {
             <option value="accessibleHistory">{t('accessibleHistory')}</option>
           </Select>
         </Field>
+        <div className="sm:col-span-2 rounded-md border p-3">
+          <p className="text-sm font-medium">{t('bdApiTitle')}</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <Field label={t('bdApiBaseUrl')}>
+              <Input
+                value={settings.bdApiBaseUrl}
+                placeholder="http://localhost:3000"
+                onChange={(e) => void update({ bdApiBaseUrl: e.target.value })}
+              />
+            </Field>
+            <Field label={t('bdApiToken')}>
+              <Input
+                type="password"
+                value={settings.bdApiToken}
+                onChange={(e) => void update({ bdApiToken: e.target.value })}
+              />
+            </Field>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => void testarApi()}>
+              {t('bdApiTestar')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => void concederAcessoApi()}>
+              {t('bdApiPermitir')}
+            </Button>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">{t('bdApiHint')}</p>
+          {apiMessage ? <p className="mt-1 text-xs text-muted-foreground">{apiMessage}</p> : null}
+        </div>
         <div className="sm:col-span-2">
           <SettingSwitch
             label={t('autoOpen')}
