@@ -221,5 +221,7 @@ function defaultSettings() {
     graphEnabled: false,
     graphClientId: '',
     graphTenant: 'common',
+    bdApiBaseUrl: '',
+    bdApiToken: '',
   };
 }

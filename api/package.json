@@ -1,0 +1,15 @@
+{
+  "name": "projeto-fust-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "API HTTP do banco projeto_fust (Controle FUST) — leitura e gravação de chamados.",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "mysql2": "^3.11.5"
+  }
+}

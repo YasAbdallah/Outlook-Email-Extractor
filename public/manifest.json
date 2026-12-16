@@ -6,6 +6,7 @@
   "version": "0.1.0",
   "default_locale": "pt_BR",
   "permissions": ["alarms", "notifications", "scripting", "identity"],
+  "optional_host_permissions": ["http://*/*"],
   "host_permissions": [
     "https://outlook.office.com/*",
     "https://outlook.office365.com/*",

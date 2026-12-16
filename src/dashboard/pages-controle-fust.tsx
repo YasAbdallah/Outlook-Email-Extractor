@@ -17,6 +17,7 @@ import { tituloControle } from './controle-fust/campos';
 import { statusControleLabelKeys, statusControleTone } from './controle-fust/controle-status';
 import { ControleFustModal } from './controle-fust/controle-modal';
 import { useControleFustStore } from './controle-fust/use-controle';
+import { listarChamadosDoBanco, type ChamadoBanco } from '@/services/bd-api';
 
 /**
  * Aba Controle FUST (Spec §5, §10, §12):
@@ -99,6 +100,32 @@ export function ControleFustPage() {
     void recarregar();
   }, [emails, recarregar]);
 
+  // Modo BANCO DE DADOS: com a API configurada (Configurações → Acesso ao
+  // banco), a aba exibe APENAS os dados do MySQL (GET /chamados) — decisão
+  // do responsável. Sem API configurada, o fluxo local continua.
+  const settings = useUiStore((state) => state.settings);
+  const apiConfigurada = settings.bdApiBaseUrl.trim().length > 0;
+  const [chamadosBanco, setChamadosBanco] = useState<ChamadoBanco[] | null>(null);
+  const [erroBanco, setErroBanco] = useState<string | null>(null);
+  useEffect(() => {
+    if (!apiConfigurada) return;
+    let vivo = true;
+    setChamadosBanco(null);
+    listarChamadosDoBanco(settings.bdApiBaseUrl, settings.bdApiToken)
+      .then((chamados) => {
+        if (vivo) {
+          setChamadosBanco(chamados);
+          setErroBanco(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (vivo) setErroBanco(error instanceof Error ? error.message : String(error));
+      });
+    return () => {
+      vivo = false;
+    };
+  }, [apiConfigurada, settings.bdApiBaseUrl, settings.bdApiToken, recarregar]);
+
   // Filtros locais da aba (não tocam os filtros da aba E-mail).
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<ControleFustFilterState['status']>('all');
@@ -135,6 +162,62 @@ export function ControleFustPage() {
   };
 
   const comFiltros = search || status !== 'all' || dateFrom || dateTo;
+
+  if (apiConfigurada) {
+    return (
+      <div className="space-y-4">
+        {erroBanco ? (
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-600 dark:text-rose-300">
+            {t('bdApiFalha')}: {erroBanco}
+          </div>
+        ) : null}
+        <Card className="overflow-hidden">
+          <div className="border-b p-3 text-sm">
+            <span className="font-medium">{t('bdTitulo')}</span>
+            <span className="ml-2 text-xs text-muted-foreground">
+              {chamadosBanco ? `${t('bdRegistros')}: ${chamadosBanco.length}` : t('loading')}
+            </span>
+          </div>
+          <div className="scroll-thin overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-secondary text-xs uppercase tracking-wider text-muted-foreground">
+                <tr>
+                  <th className="p-3">{t('colTitulo')}</th>
+                  <th className="p-3">INEP</th>
+                  <th className="p-3">{t('colEscola')}</th>
+                  <th className="p-3">{t('colRecebido')}</th>
+                  <th className="p-3">{t('statusControle')}</th>
+                  <th className="p-3">{t('colFalha')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(chamadosBanco ?? []).map((chamado) => (
+                  <tr key={chamado.numeroChamadoVivo} className="border-t align-top">
+                    <td className="whitespace-nowrap p-3">{chamado.numeroChamadoVivo}</td>
+                    <td className="p-3">{chamado.inep ?? '—'}</td>
+                    <td className="p-3">{chamado.nomeEscola ?? '—'}</td>
+                    <td className="whitespace-nowrap p-3">
+                      {chamado.dataVivo ? chamado.dataVivo.slice(0, 10) : '—'}
+                    </td>
+                    <td className="p-3">{chamado.statusCodigo}</td>
+                    <td className="max-w-xs truncate p-3" title={chamado.descricaoProblema ?? ''}>
+                      {chamado.descricaoProblema ?? '—'}
+                    </td>
+                  </tr>
+                ))}
+                {chamadosBanco && chamadosBanco.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-4 text-sm text-muted-foreground">{t('bdVazio')}</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+        <p className="text-xs text-muted-foreground">{t('bdRodape')}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">

@@ -3,6 +3,7 @@
 #   01-schema.sql       schema (copia do documento com patch de 3 FKs, ver
 #                       docs/controle-fust-banco.md)
 #   02-carga-inep.sql   carga da tabela inep a partir do CSV
+# + API HTTP de acesso (servico api): GET/POST /chamados com token
 # Credenciais em .env (gitignored).
 services:
   db:
@@ -26,6 +27,26 @@ services:
       timeout: 5s
       retries: 12
       start_period: 90s
+
+  api:
+    image: node:20-alpine
+    container_name: projeto_fust_api
+    working_dir: /app
+    environment:
+      API_PORT: 3000
+      API_TOKEN: ${API_TOKEN}
+      MYSQL_HOST: db
+      MYSQL_USER: projeto_fust
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_DATABASE: projeto_fust
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./api:/app
+    depends_on:
+      db:
+        condition: service_healthy
+    command: sh -c "npm install --omit=dev --no-audit --no-fund && node server.mjs"
 
 volumes:
   db_data:

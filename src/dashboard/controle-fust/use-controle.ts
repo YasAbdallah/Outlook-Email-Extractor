@@ -9,6 +9,8 @@ import {
   type HistoricoStatusChamadoRecord,
 } from '@/controle-fust/types';
 import { services } from '@/services';
+import { salvarChamadoNoBanco } from '@/services/bd-api';
+import { useUiStore } from '@/ui/store';
 import { diagnosticoEscopo, valorFalhaDeCampos, valorInc, valorInep } from './campos';
 import { mergedExtractedFields } from '@/export';
 import type { EmailRecord, ExtractionRun } from '@/shared/types';
@@ -233,6 +235,27 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
         dataVivo: draft.dataVivo ? new Date(`${draft.dataVivo}T00:00:00`).toISOString() : null,
         escopo: draft.escopo.trim() || null,
       });
+      // Com a API do banco configurada, o salvar GRAVA NO BANCO (POST,
+      // upsert por INC). Falha de rede/FK NÃO desfaz o local: o erro fica
+      // registrado e a aba exibirá o estado real do banco na próxima carga.
+      const { bdApiBaseUrl, bdApiToken } = useUiStore.getState().settings;
+      if (bdApiBaseUrl.trim()) {
+        salvarChamadoNoBanco(bdApiBaseUrl, bdApiToken, {
+          numeroChamadoVivo: chamado.numeroChamadoVivo,
+          inep: chamado.inep,
+          escola: chamado.escola,
+          uf: chamado.uf,
+          municipio: chamado.municipio,
+          dataVivo: chamado.dataVivo ? chamado.dataVivo.slice(0, 10) : null,
+          statusCodigo: chamado.statusCodigo,
+          descricaoProblema: chamado.escopo,
+        }).catch((error: unknown) => {
+          console.warn(
+            '[OEE] controle-fust · falha ao gravar no banco:',
+            error instanceof Error ? error.message : error,
+          );
+        });
+      }
       const historico = await repositorioChamados.listarHistorico(chamado.id);
       set({
         chamado,
