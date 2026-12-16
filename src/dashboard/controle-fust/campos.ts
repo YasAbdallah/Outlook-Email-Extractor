@@ -1,5 +1,5 @@
-import { mergedExtractedFields } from '@/export';
-import type { EmailRecord, ExtractionRun } from '@/shared/types';
+import { buildEmailTitle, mergedExtractedFields } from '@/export';
+import type { EmailRecord, ExtractionProfile, ExtractionRun } from '@/shared/types';
 
 /**
  * Campos derivados dos dados extraídos do e-mail (aba Controle FUST).
@@ -71,13 +71,48 @@ export function valorFalha(campos: Record<string, string>): string | null {
   return valorPorChave(campos, /falha/i) ?? valorPorChave(campos, /descri/i);
 }
 
-/** Título exibido na lista e no modal: "INC… · INEP …"; sem INC/INEP → assunto. */
-export function tituloControle(email: EmailRecord, campos: Record<string, string>): string {
-  const inc = valorInc(campos);
-  const inep = valorInep(campos);
-  const partes: string[] = [];
-  if (inc) partes.push(inc);
-  if (inep) partes.push(`INEP ${inep}`);
-  if (partes.length > 0) return partes.join(' · ');
-  return email.subject ?? '';
+/**
+ * Seções padronizadas do template dos e-mails de falha (após a descrição da
+ * falha) — o ESCOPO deve terminar ANTES delas (exemplo do responsável,
+ * 16/12/2026: cortar antes de "Favor orientar o técnico…", "VISITAS FIM DE
+ * ANO", assinatura e aviso de confidencialidade).
+ */
+const MARCADORES_ESCOPO = [
+  /favor orientar o t[ée]cnico/i,
+  /visitas?\b/i,
+  /material necess[áa]rio/i,
+  /valida[çc][õo]es\s*:/i,
+  /aten[çc][ãa]o\s*!/i,
+  /importante\s*:/i,
+  /atenciosamente/i,
+  /esta mensagem e seus anexos/i,
+] as const;
+
+/**
+ * Corta o texto da falha no primeiro marcador padronizado do template.
+ * Sem marcador, devolve o texto integral — o campo segue editável.
+ */
+export function escopoDaFalha(texto: string | null | undefined): string {
+  if (!texto) return '';
+  const bruto = texto.trim();
+  let corte = bruto.length;
+  for (const marcador of MARCADORES_ESCOPO) {
+    const idx = bruto.search(marcador);
+    if (idx >= 0 && idx < corte) corte = idx;
+  }
+  return bruto.slice(0, corte).replace(/[\s,.;-]+$/, '');
+}
+
+/**
+ * Título exibido na lista e no modal: O MESMO título do modal da aba E-mail
+ * (título padronizado do perfil / regra automática "CHAMADO - INC…" /
+ * valores extraídos mesclados) — fonte única `buildEmailTitle`; sem extração
+ * ou sem título derivado, fallback para o assunto do e-mail.
+ */
+export function tituloDoEmail(
+  email: EmailRecord,
+  runs: readonly ExtractionRun[],
+  profiles: readonly ExtractionProfile[],
+): string {
+  return buildEmailTitle(email.id, runs, profiles) ?? email.subject ?? '';
 }

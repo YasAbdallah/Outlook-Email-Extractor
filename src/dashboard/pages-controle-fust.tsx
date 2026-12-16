@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react';
 import { ControleFustRepository } from '@/controle-fust/repository-controle';
-import { services } from '@/services';
 import type { ControleFustRecord } from '@/controle-fust/types';
 import {
   Badge,
@@ -14,7 +13,7 @@ import {
 import { useUiStore, useT } from '@/ui/store';
 import type { EmailRecord } from '@/shared/types';
 import { filterAndSortControles, type ControleFustFilterState } from './controle-fust/controle-filters';
-import { camposDoEmail, tituloControle } from './controle-fust/campos';
+import { tituloDoEmail } from './controle-fust/campos';
 import { statusControleLabelKeys, statusControleTone } from './controle-fust/controle-status';
 import { ControleFustModal } from './controle-fust/controle-modal';
 import { useControleFustStore } from './controle-fust/use-controle';
@@ -78,12 +77,13 @@ export function ControleFustPage() {
   const emails = useUiStore((state) => state.emails);
   const abrir = useControleFustStore((state) => state.abrir);
 
-  // Status do controle e campos extraídos por e-mail, carregados em lote (sem N+1);
+  // Status do controle e títulos por e-mail, carregados em lote (sem N+1);
   // recarrega ao mudar a lista e ao fechar o modal (abertura/status/criar/associar
   // podem ter alterado registros).
   const [controlesPorEmail, setControlesPorEmail] = useState(new Map<string, ControleFustRecord>());
-  // Campos extraídos por e-mail (runs) — fonte do título derivado (INC + INEP).
-  const [camposPorEmail, setCamposPorEmail] = useState(new Map<string, Record<string, string>>());
+  // runs/profiles do store global: a MESMA fonte de título do modal da aba E-mail.
+  const runs = useUiStore((state) => state.runs);
+  const profiles = useUiStore((state) => state.profiles);
   const [carregando, setCarregando] = useState(true);
   const [erroLista, setErroLista] = useState<string | null>(null);
   const [emailSelecionado, setEmailSelecionado] = useState<EmailRecord | null>(null);
@@ -91,11 +91,7 @@ export function ControleFustPage() {
     try {
       const lista = useUiStore.getState().emails;
       const mapa = await repositorioControles.listarPorEmails(lista.map((email) => email.id));
-      const runs = await services.repos.runs.listAll();
-      const campos = new Map<string, Record<string, string>>();
-      for (const email of lista) campos.set(email.id, camposDoEmail(email, runs));
       setControlesPorEmail(mapa);
-      setCamposPorEmail(campos);
       setErroLista(null);
     } catch (error) {
       setErroLista(mensagemErro(error));
@@ -119,9 +115,15 @@ export function ControleFustPage() {
     setSortDir((atual) => (sortKey === coluna && atual === 'desc' ? 'asc' : 'desc'));
   };
 
+  // Título O MESMO do modal da aba E-mail, por e-mail (buildEmailTitle ?? assunto).
+  const titulosPorEmail = useMemo(
+    () => new Map(emails.map((email) => [email.id, tituloDoEmail(email, runs, profiles)])),
+    [emails, runs, profiles],
+  );
+
   const filtrados = useMemo(
-    () => filterAndSortControles(emails, controlesPorEmail, camposPorEmail, { search, status, dateFrom, dateTo, sortKey, sortDir }),
-    [emails, controlesPorEmail, camposPorEmail, search, status, dateFrom, dateTo, sortKey, sortDir],
+    () => filterAndSortControles(emails, controlesPorEmail, titulosPorEmail, { search, status, dateFrom, dateTo, sortKey, sortDir }),
+    [emails, controlesPorEmail, titulosPorEmail, search, status, dateFrom, dateTo, sortKey, sortDir],
   );
 
   // Paginação client-side do array em memória (padrão da EmailsPage).
@@ -209,7 +211,7 @@ export function ControleFustPage() {
                       onClick={() => selecionar(email)}
                       title={t('view')}
                     >
-                      <td className="max-w-64 truncate p-3">{tituloControle(email, camposPorEmail.get(email.id) ?? {}) || '—'}</td>
+                      <td className="max-w-64 truncate p-3">{titulosPorEmail.get(email.id) || '—'}</td>
                       <td className="p-3">{formatDate(email.receivedAt ?? email.sentAt)}</td>
                       <td className="p-3">
                         {controle ? (

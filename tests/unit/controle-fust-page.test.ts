@@ -3,7 +3,7 @@ import {
   filterAndSortControles,
   type ControleFustFilterState,
 } from '@/dashboard/controle-fust/controle-filters';
-import { camposDoEmail, tituloControle } from '@/dashboard/controle-fust/campos';
+import { camposDoEmail, escopoDaFalha, tituloDoEmail } from '@/dashboard/controle-fust/campos';
 import {
   baselineDoEmail,
   extrairValorPorChave,
@@ -78,8 +78,8 @@ const filtrosBase = (): ControleFustFilterState => ({
   sortDir: 'desc',
 });
 
-/** Mapa de campos derivados vazio (e-mails sem extração). */
-const camposVazios = new Map<string, Record<string, string>>();
+/** Mapa de títulos vazio (e-mails sem extração → fallback assunto). */
+const titulosVazios = new Map<string, string>();
 
 describe('useControleFustStore — abrir (idempotência percebida pela UI)', () => {
   beforeEach(() => {
@@ -360,12 +360,12 @@ describe('filterAndSortControles — lista (pesquisa + filtros combináveis + or
   ]);
 
   it('sem filtros: lista TODOS os e-mails (mesmo sem controle), ordenados por recebimento desc', () => {
-    const lista = filterAndSortControles(emails, controlesPorEmail, camposVazios, filtrosBase());
+    const lista = filterAndSortControles(emails, controlesPorEmail, titulosVazios, filtrosBase());
     expect(lista.map((email) => email.id)).toEqual([semControle.id, andamento.id, pendente.id]);
   });
 
   it('pesquisa por título (case-insensitive) + filtro por status do controle, combináveis', () => {
-    const lista = filterAndSortControles(emails, controlesPorEmail, camposVazios, {
+    const lista = filterAndSortControles(emails, controlesPorEmail, titulosVazios, {
       ...filtrosBase(),
       search: 'chamado',
       status: 'EM ANDAMENTO',
@@ -374,14 +374,14 @@ describe('filterAndSortControles — lista (pesquisa + filtros combináveis + or
   });
 
   it('filtro por status exclui e-mails sem controle; período de recebimento filtra isolado', () => {
-    expect(filterAndSortControles(emails, controlesPorEmail, camposVazios, { ...filtrosBase(), status: 'PENDENTE PREENCHIMENTO' }).map((email) => email.id)).toEqual([pendente.id]);
+    expect(filterAndSortControles(emails, controlesPorEmail, titulosVazios, { ...filtrosBase(), status: 'PENDENTE PREENCHIMENTO' }).map((email) => email.id)).toEqual([pendente.id]);
     expect(
-      filterAndSortControles(emails, controlesPorEmail, camposVazios, { ...filtrosBase(), dateFrom: '2026-01-25' }).map((email) => email.id),
+      filterAndSortControles(emails, controlesPorEmail, titulosVazios, { ...filtrosBase(), dateFrom: '2026-01-25' }).map((email) => email.id),
     ).toEqual([semControle.id]);
   });
 
   it('ordenação por status segue a ordem do domínio (e-mails sem controle ao final)', () => {
-    const lista = filterAndSortControles(emails, controlesPorEmail, camposVazios, { ...filtrosBase(), sortKey: 'status', sortDir: 'asc' });
+    const lista = filterAndSortControles(emails, controlesPorEmail, titulosVazios, { ...filtrosBase(), sortKey: 'status', sortDir: 'asc' });
     expect(lista.map((email) => email.id)).toEqual([pendente.id, andamento.id, semControle.id]);
   });
 
@@ -393,32 +393,47 @@ describe('filterAndSortControles — lista (pesquisa + filtros combináveis + or
       sourceMessageId: 'msg-ig1',
       identityKey: 'msg:msg-ig1',
     });
-    const lista = filterAndSortControles([pendente, ignorado, andamento], controlesPorEmail, camposVazios, filtrosBase());
+    const lista = filterAndSortControles([pendente, ignorado, andamento], controlesPorEmail, titulosVazios, filtrosBase());
     expect(lista.map((email) => email.id)).toEqual([andamento.id, pendente.id]); // ignorado fora, ordem de recebimento desc
   });
 
-  it('título exibido = INC + INPE derivados das EXECUÇÕES; pesquisa encontra por INC e por INEP', () => {
-    const comInc = makeEmail({
+  it('título exibido = O MESMO do modal da aba E-mail (mapa `titulosPorEmail`); pesquisa usa esse título', () => {
+    const comTitulo = makeEmail({
       subject: 'Assunto irrelevante para a lista',
       receivedAt: '2026-01-15T10:00:00.000Z',
       sourceMessageId: 'msg-inc1',
       identityKey: 'msg:msg-inc1',
     });
-    // Caminho real: os campos extraídos vêm das execuções (ExtractionRun.results).
-    const camposComInc = new Map([[comInc.id, camposDoEmail(comInc, [runDe(comInc, 'run-inc', [
-      { key: 'Número do INC', value: '10657587' },
-      { key: 'INEP', value: '00012345' },
-    ])])]]);
+    // A página monta o mapa via `tituloDoEmail` (buildEmailTitle) — aqui o título
+    // vem pronto no mapa, como na aba E-mail ("CHAMADO - INC…").
+    const titulos = new Map([[comTitulo.id, 'CHAMADO - INC10657587']]);
     const controlesVazios = new Map<string, ControleFustRecord>();
 
-    expect(tituloControle(comInc, camposComInc.get(comInc.id) ?? {})).toBe('INC10657587 · INEP 00012345');
+    // Pesquisa acha pelo título derivado (como na aba E-mail), não pelo assunto.
+    expect(filterAndSortControles([comTitulo], controlesVazios, titulos, { ...filtrosBase(), search: 'INC10657587' })).toHaveLength(1);
+    // Sem título derivado: fallback para o assunto do e-mail.
+    expect(filterAndSortControles([pendente], controlesVazios, titulosVazios, { ...filtrosBase(), search: 'Chamado A' })).toHaveLength(1);
+    // Ordenação por título usa o título derivado (no locale pt-BR, o hífen
+    // de "CHAMADO - …" ordena antes da letra de "Chamado A").
+    const ordenada = filterAndSortControles([comTitulo, pendente], controlesVazios, titulos, { ...filtrosBase(), sortKey: 'subject', sortDir: 'asc' });
+    expect(ordenada.map((email) => email.id)).toEqual([comTitulo.id, pendente.id]);
+    // E-mail ignorado segue fora da lista.
+    expect(filterAndSortControles([{ ...comTitulo, status: 'ignored' } as never], controlesVazios, titulos, filtrosBase())).toHaveLength(0);
+  });
 
-    // Pesquisa acha pelo INC e pelo INEP — o título derivado entra na busca.
-    expect(filterAndSortControles([comInc], controlesVazios, camposComInc, { ...filtrosBase(), search: 'INC10657587' })).toHaveLength(1);
-    expect(filterAndSortControles([comInc], controlesVazios, camposComInc, { ...filtrosBase(), search: '00012345' })).toHaveLength(1);
-    // Sem campos extraídos: fallback para o assunto do e-mail.
-    expect(filterAndSortControles([pendente], controlesVazios, camposVazios, { ...filtrosBase(), search: 'Chamado A' })).toHaveLength(1);
-    // E-mail ignorado com INC/INEP segue fora da lista.
-    expect(filterAndSortControles([{ ...comInc, status: 'ignored' } as never], controlesVazios, camposComInc, filtrosBase())).toHaveLength(0);
+  it('tituloDoEmail: sem execuções/derivação → assunto do e-mail (fonte única `buildEmailTitle`)', () => {
+    const email = makeEmail({ subject: 'Assunto puro' });
+    expect(tituloDoEmail(email, [], [])).toBe('Assunto puro');
+  });
+
+  it('ESCOPO corta no primeiro marcador do template (exemplo real do responsável, 16/12/2026)', () => {
+    const falha = 'Necessário resetar e reconfigurar o firewall com o ip abaixo:186.200.1.77255.255.255.254186.200.1.768.8.8.81.1.1.1';
+    const boilerplate = 'Favor orientar o técnico a informar o número do chamado Vivo.VISITAS FIM DE ANO:Devido ao recesso escolar de fim de ano, os agendamentos para visita técnica devem ser realizados até Quinta-Feira 17/12/2026.Atenção!Material necessário:- Notebook.Validações:- Entrar em contato com o NOC FUST.IMPORTANTE:- O técnico deverá deixar o local somente após a validação.Atenciosamente,Gabriel Coelho Bononi Esta mensagem e seus anexos se dirigem unicamente ao seu destinatário.';
+    const comBoilerplate = baselineDoEmail(makeEmail(), { 'Descrição da Falha': falha + boilerplate });
+    expect(comBoilerplate.escopo).toBe(falha); // só a descrição da falha
+    // Sem marcador: texto integral — só a pontuação final é aparada.
+    const semMarcador = baselineDoEmail(makeEmail(), { 'Descrição da Falha': 'Link operando normalmente.' });
+    expect(semMarcador.escopo).toBe('Link operando normalmente');
+    expect(escopoDaFalha(null)).toBe('');
   });
 });

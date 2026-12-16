@@ -9,7 +9,7 @@ import {
   type HistoricoStatusChamadoRecord,
 } from '@/controle-fust/types';
 import { services } from '@/services';
-import { valorFalha, valorInc, valorInep, camposDoEmail } from './campos';
+import { camposDoEmail, escopoDaFalha, valorFalha, valorInc, valorInep } from './campos';
 import type { EmailRecord, ExtractionRun } from '@/shared/types';
 
 /**
@@ -46,8 +46,6 @@ export interface ControleFustUiState {
   controle: ControleFustRecord | null;
   chamado: ChamadoFustRecord | null;
   historico: HistoricoStatusChamadoRecord[];
-  /** Campos derivados do e-mail (attributes + resultados das execuções) — título do modal. */
-  campos: Record<string, string>;
   draft: ChamadoDraft;
   dirty: boolean;
   /** Número duplicado aguardando decisão "associar?" — UI mostra o diálogo de associação. */
@@ -92,7 +90,7 @@ export function baselineDoEmail(email: EmailRecord, campos: Record<string, strin
     uf: '',
     municipio: '',
     dataVivo: '',
-    escopo: valorFalha(campos) ?? '',
+    escopo: escopoDaFalha(valorFalha(campos)),
   };
 }
 
@@ -112,7 +110,6 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
   controle: null,
   chamado: null,
   historico: [],
-  campos: {},
   draft: RASCUNHO_VAZIO,
   dirty: false,
   duplicateNumero: null,
@@ -149,7 +146,6 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
       controle: null,
       chamado: null,
       historico: [],
-      campos,
       draft: baselineDoEmail(email, campos),
       dirty: false,
       duplicateNumero: null,
@@ -181,7 +177,6 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
       controle: null,
       chamado: null,
       historico: [],
-      campos: {},
       draft: RASCUNHO_VAZIO,
       dirty: false,
       duplicateNumero: null,

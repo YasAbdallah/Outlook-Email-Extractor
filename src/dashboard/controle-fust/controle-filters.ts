@@ -4,8 +4,6 @@ import {
   type ControleFustStatus,
 } from '@/controle-fust/types';
 import type { EmailRecord } from '@/shared/types';
-import { tituloControle } from './campos';
-
 /**
  * Filtros da lista do Controle FUST — padrão de `src/dashboard/email-filters.ts`:
  * pesquisa por título + filtro por status do controle + período de recebimento,
@@ -13,8 +11,8 @@ import { tituloControle } from './campos';
  *
  * E-mails com status `ignored` não aparecem na listagem (decisão do responsável,
  * 15/12/2026): sem dados úteis para controle, seriam ruído na aba.
- * O título (pesquisa e ordenação) deriva dos campos extraídos das execuções
- * (`ExtractionRun.results`) via `camposPorEmail` — INC + INEP, fallback assunto.
+ * O título (pesquisa e ordenação) é O MESMO do modal da aba E-mail — a página
+ * monta `titulosPorEmail` via `tituloDoEmail` (`buildEmailTitle`) e o mapa chega pronto.
  */
 export type ControleFustSortKey = 'subject' | 'receivedAt' | 'status';
 
@@ -29,21 +27,21 @@ export interface ControleFustFilterState {
   sortDir: 'asc' | 'desc';
 }
 
-function titulo(email: EmailRecord, camposPorEmail: ReadonlyMap<string, Record<string, string>>): string {
-  // Título exibido = INC + INEP derivados dos campos extraídos das execuções;
-  // fallback: assunto (decisão do responsável, 15/12/2026 — a spec original dizia assunto).
-  return tituloControle(email, camposPorEmail.get(email.id) ?? {});
+function titulo(email: EmailRecord, titulosPorEmail: ReadonlyMap<string, string>): string {
+  // Título O MESMO do modal da aba E-mail (título padronizado dos perfis);
+  // sem extração/derivação, fallback para o assunto (decisão do responsável, 16/12/2026).
+  return titulosPorEmail.get(email.id) ?? email.subject ?? '';
 }
 
 function sortValue(
   email: EmailRecord,
   key: ControleFustSortKey,
   controlesPorEmail: ReadonlyMap<string, ControleFustRecord>,
-  camposPorEmail: ReadonlyMap<string, Record<string, string>>,
+  titulosPorEmail: ReadonlyMap<string, string>,
 ): string {
   switch (key) {
     case 'subject':
-      return titulo(email, camposPorEmail).toLocaleLowerCase('pt-BR');
+      return titulo(email, titulosPorEmail).toLocaleLowerCase('pt-BR');
     case 'receivedAt':
       return email.receivedAt ?? email.sentAt ?? email.createdAt;
     case 'status': {
@@ -59,7 +57,7 @@ function sortValue(
 export function filterAndSortControles(
   emails: readonly EmailRecord[],
   controlesPorEmail: ReadonlyMap<string, ControleFustRecord>,
-  camposPorEmail: ReadonlyMap<string, Record<string, string>>,
+  titulosPorEmail: ReadonlyMap<string, string>,
   filters: ControleFustFilterState,
 ): EmailRecord[] {
   const term = filters.search.trim().toLocaleLowerCase('pt-BR');
@@ -75,12 +73,12 @@ export function filterAndSortControles(
       if (filters.dateTo && (!received || received > filters.dateTo)) return false;
     }
     if (!term) return true;
-    return titulo(email, camposPorEmail).toLocaleLowerCase('pt-BR').includes(term);
+    return titulo(email, titulosPorEmail).toLocaleLowerCase('pt-BR').includes(term);
   });
   const direction = filters.sortDir === 'asc' ? 1 : -1;
   return [...filtered].sort((a, b) => {
-    const valueA = sortValue(a, filters.sortKey, controlesPorEmail, camposPorEmail);
-    const valueB = sortValue(b, filters.sortKey, controlesPorEmail, camposPorEmail);
+    const valueA = sortValue(a, filters.sortKey, controlesPorEmail, titulosPorEmail);
+    const valueB = sortValue(b, filters.sortKey, controlesPorEmail, titulosPorEmail);
     const comparison = valueA.localeCompare(valueB, 'pt-BR', { numeric: true });
     return comparison !== 0 ? comparison * direction : a.id.localeCompare(b.id);
   });

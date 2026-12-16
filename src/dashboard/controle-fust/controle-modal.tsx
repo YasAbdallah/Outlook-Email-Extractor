@@ -13,11 +13,11 @@ import {
   Select,
   Textarea,
 } from '@/ui/components';
-import { useT } from '@/ui/store';
+import { useT, useUiStore } from '@/ui/store';
 import type { ControleFustStatus } from '@/controle-fust/types';
 import type { EmailRecord } from '@/shared/types';
 import { statusControleLabelKeys } from './controle-status';
-import { tituloControle } from './campos';
+import { tituloDoEmail } from './campos';
 import { useControleFustStore } from './use-controle';
 
 /**
@@ -52,7 +52,8 @@ export function ControleFustModal({ email, onClose }: { email: EmailRecord; onCl
   const controle = useControleFustStore((state) => state.controle);
   const chamado = useControleFustStore((state) => state.chamado);
   const historico = useControleFustStore((state) => state.historico);
-const campos = useControleFustStore((state) => state.campos);
+const runs = useUiStore((state) => state.runs);
+const profiles = useUiStore((state) => state.profiles);
   const draft = useControleFustStore((state) => state.draft);
   const dirty = useControleFustStore((state) => state.dirty);
   const loading = useControleFustStore((state) => state.loading);
@@ -107,7 +108,7 @@ const campos = useControleFustStore((state) => state.campos);
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
-                <ReadOnly label={t('titulo')} value={tituloControle(email, campos) || '—'} />
+                <ReadOnly label={t('titulo')} value={tituloDoEmail(email, runs, profiles) || '—'} />
                 <ReadOnly label={t('receivedAt')} value={formatDate(email.receivedAt ?? email.sentAt)} />
               </div>
               {!comChamado ? (
