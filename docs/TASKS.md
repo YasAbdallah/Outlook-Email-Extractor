@@ -243,3 +243,14 @@ prontos, mas a validaÃ§Ã£o em produÃ§Ã£o permanece pendente --- veja
 - .env adicionado ao .gitignore (segredos nunca no repositório — AGENTS.md).
 - Verificação: 286 testes unitários + 4 E2E verdes.
 
+
+## Lapidacao da exportacao E-mails ? SQL — 2026-12-16
+
+- inep via INSERT IGNORE: se o INEP ja existe no cadastro oficial da tabela
+  (carga do CSV de escolas), a linha e PULADA — sem conflito, sem duplicidade e
+  sem alterar dados oficiais (o ON DUPLICATE KEY UPDATE anterior sobrescreveria
+  o cadastro oficial com valores inferidos do assunto).
+- E-mails com status 'ignored' NEM aparecem na visao estruturada NEM sao
+  exportados (decisao do responsavel).
+- Verificacao: 287 testes unitarios + 4 E2E verdes.
+

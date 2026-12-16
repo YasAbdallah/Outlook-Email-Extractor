@@ -74,7 +74,8 @@ export function chamadosToMysqlDump(
     '-- Outlook Email Extractor — Controle FUST → MySQL (projeto_fust)',
     `-- Gerado em: ${geradoEm}`,
     '-- Importe em phpMyAdmin/Workbench/CLI. Script IDEMPOTENTE:',
-    '-- reimportar NÃO duplica (ON DUPLICATE KEY UPDATE nas chaves únicas).',
+    '-- inep via INSERT IGNORE (cadastro oficial existente NUNCA é alterado);',
+    '-- chamados via ON DUPLICATE KEY UPDATE (chave única numero_chamado_vivo).',
     `-- Nota: inep.endereco não é capturado pela extensão → '' (complemente no banco).`,
     '',
     'SET NAMES utf8mb4;',
@@ -103,10 +104,13 @@ export function chamadosToMysqlDump(
     linhasInep.length === 0
       ? '-- (nenhum cadastro INEP completo entre os chamados exportados)'
       : [
-          '-- 1) Cadastro das escolas (obrigatório antes dos chamados — FK id_inep)',
-          'INSERT INTO inep (inep, nome_escola, uf, municipio, endereco) VALUES',
+          '-- 1) Cadastro das escolas (obrigatório antes dos chamados — FK id_inep).',
+          '-- INSERT IGNORE: se o INEP JÁ EXISTE no cadastro oficial da tabela,',
+          '-- a linha é PULADA — sem conflito, sem duplicidade e SEM alterar os',
+          '-- dados oficiais (tabela carregada a partir do CSV de escolas).',
+          'INSERT IGNORE INTO inep (inep, nome_escola, uf, municipio, endereco) VALUES',
           linhasInep.map((linha) => `  ${linha}`).join(',\n'),
-          'ON DUPLICATE KEY UPDATE nome_escola = VALUES(nome_escola), uf = VALUES(uf), municipio = VALUES(municipio);',
+          ';',
           '',
         ].join('\n');
 
@@ -164,13 +168,16 @@ export function emailParaLinhaChamado(email: EmailRecord): ChamadoFustRecord {
   };
 }
 
-/** Dump SQL a partir dos e-mails da aba E-mails (mesmas regras do chamados). */
+/** Dump SQL a partir dos e-mails da aba E-mails (mesmas regras do chamados).
+ * E-mails com status `ignored` NÃO são exportados (decisão do responsável). */
 export function emailsToMysqlDump(
   emails: readonly EmailRecord[],
   geradoEm: string = new Date().toISOString(),
 ): MysqlDump {
   return chamadosToMysqlDump(
-    emails.map((email) => emailParaLinhaChamado(email)),
+    emails
+      .filter((email) => email.status !== 'ignored')
+      .map((email) => emailParaLinhaChamado(email)),
     geradoEm,
   );
 }
@@ -198,9 +205,12 @@ export interface EstruturaExportacao {
   incompletos: number;
 }
 
-/** Visão estruturada dos e-mails → linhas do banco (o que o .sql conterá). */
+/** Visão estruturada dos e-mails → linhas do banco (o que o .sql conterá).
+ * E-mails com status `ignored` NEM aparecem NEM são exportados. */
 export function estruturaExportacaoMysql(emails: readonly EmailRecord[]): EstruturaExportacao {
-  const linhas = emails.map((email) => {
+  const linhas = emails
+    .filter((email) => email.status !== 'ignored')
+    .map((email) => {
     const chamado = emailParaLinhaChamado(email);
     const faltando: string[] = [];
     if (!chamado.numeroChamadoVivo.trim()) faltando.push('Nº chamado (INC)');

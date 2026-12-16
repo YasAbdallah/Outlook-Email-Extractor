@@ -73,7 +73,7 @@ describe('literais SQL', () => {
 describe('chamadosToMysqlDump (schema projeto_fust)', () => {
   it('ordem das FK: SET NAMES + inep ANTES de chamados', () => {
     const dump = chamadosToMysqlDump([makeChamado()]);
-    const posInep = dump.sql.indexOf('INSERT INTO inep');
+    const posInep = dump.sql.indexOf('INSERT IGNORE INTO inep');
     const posChamados = dump.sql.indexOf('INSERT INTO chamados');
     expect(dump.sql.indexOf('SET NAMES utf8mb4')).toBeGreaterThan(-1);
     expect(posInep).toBeGreaterThan(-1);
@@ -83,7 +83,7 @@ describe('chamadosToMysqlDump (schema projeto_fust)', () => {
   it('colunas e valores fiéis ao schema (inep + chamados)', () => {
     const dump = chamadosToMysqlDump([makeChamado()]);
     expect(dump.sql).toContain(
-      'INSERT INTO inep (inep, nome_escola, uf, municipio, endereco) VALUES',
+      'INSERT IGNORE INTO inep (inep, nome_escola, uf, municipio, endereco) VALUES',
     );
     expect(dump.sql).toContain(
       "('24296317', 'CMEI JOANITA ARRUDA CAMARA', 'DF', 'Brasília', '')",
@@ -98,11 +98,11 @@ describe('chamadosToMysqlDump (schema projeto_fust)', () => {
     expect(dump.ignorados).toBe(0);
   });
 
-  it('idempotente: ON DUPLICATE KEY UPDATE nas chaves únicas do schema', () => {
+  it('idempotente: inep com INSERT IGNORE e chamados com ON DUPLICATE KEY UPDATE', () => {
     const dump = chamadosToMysqlDump([makeChamado()]);
-    expect(dump.sql).toContain(
-      'ON DUPLICATE KEY UPDATE nome_escola = VALUES(nome_escola), uf = VALUES(uf), municipio = VALUES(municipio);',
-    );
+    expect(dump.sql).toContain('INSERT IGNORE INTO inep (inep, nome_escola, uf, municipio, endereco) VALUES');
+    // O cadastro oficial da tabela inep NUNCA é alterado (sem ON DUPLICATE no inep).
+    expect(dump.sql).not.toContain('nome_escola = VALUES(nome_escola)');
     expect(dump.sql).toContain(
       'ON DUPLICATE KEY UPDATE data_vivo = VALUES(data_vivo), status_codigo = VALUES(status_codigo), descricao_problema = VALUES(descricao_problema);',
     );
@@ -113,7 +113,7 @@ describe('chamadosToMysqlDump (schema projeto_fust)', () => {
       makeChamado(),
       makeChamado({ id: 'chamado-2', numeroChamadoVivo: 'INC99887766' }),
     ]);
-    expect(dump.sql.match(/INSERT INTO inep/g)?.length).toBe(1);
+    expect(dump.sql.match(/INSERT IGNORE INTO inep/g)?.length).toBe(1);
     expect(dump.exportados).toBe(2);
   });
 
@@ -219,5 +219,21 @@ describe('e-mails da aba E-mails → schema (mesmas regras de extração)', () =
     const dump = emailsToMysqlDump([completo], '2026-12-16T12:00:00.000Z');
     expect(dump.exportados).toBe(1);
     expect(dump.sql).toContain("'DF', 'Brasília', ''");
+  });
+
+  it('e-mail com status ignored NEM aparece na visão NEM vai para o dump', () => {
+    const ignorado = makeEmail({
+      subject: ASSUNTO_REAL,
+      status: 'ignored',
+      attributes: { 'UF': 'DF', 'Município': 'Brasília' },
+      normalizedBodyText: CORPO_NOC,
+    });
+    const estrutura = estruturaExportacaoMysql([ignorado]);
+    expect(estrutura.linhas).toHaveLength(0);
+    expect(estrutura.prontos).toBe(0);
+    const dump = emailsToMysqlDump([ignorado], '2026-12-16T12:00:00.000Z');
+    expect(dump.exportados).toBe(0);
+    expect(dump.ignorados).toBe(0);
+    expect(dump.sql).not.toContain('INC10723129');
   });
 });
