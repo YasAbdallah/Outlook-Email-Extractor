@@ -100,3 +100,4 @@ Aplicadas em `src/dashboard/controle-fust/campos.ts` (fonte única das heurísti
 4. **ESCOPO = descrição de falha** extraída (chave "falha"; "descrição" só como fallback; "problema/ocorrência" saíram da heurística).
 5. **INEP pré-preenchido** quando o extraído tem exatamente 8 dígitos; fora disso fica manual (não grava dado inválido).
 6. A busca por título da lista pesquisa o **título derivado** — encontra por INC e por INEP além do assunto.
+7. **Fonte dos campos extraídos (correção, 16/12/2026):** os campos vivem nas **execuções de extração** (`ExtractionRun.results`), não em `EmailRecord.attributes` (que só tem chaves de sistema). `camposDoEmail` mescla attributes + results (a execução mais recente vence); a aba carrega os runs em lote (`runs.listAll()` na lista, `listByEmail` no modal) e a abertura espera a fase de runs antes de chamar o use-case (token de geração gravado antes do primeiro `await`).

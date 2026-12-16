@@ -1,4 +1,5 @@
-import type { EmailRecord } from '@/shared/types';
+import { mergedExtractedFields } from '@/export';
+import type { EmailRecord, ExtractionRun } from '@/shared/types';
 
 /**
  * Campos derivados dos dados extraídos do e-mail (aba Controle FUST).
@@ -8,15 +9,24 @@ import type { EmailRecord } from '@/shared/types';
  * - Nº CHAMADO VIVO pré-preenchido com o INC extraído;
  * - ESCOPO pré-preenchido com a descrição de falha extraída.
  *
- * A fonte é sempre `EmailRecord.attributes` (dados extraídos) — o e-mail
- * original e o subject nunca são modificados (Spec §12). A heurística é
- * sobre CHAVES e VALORES dos atributos porque os perfis são configuráveis:
- * os nomes de campo variam por instalação.
+ * IMPORTANTE: os campos extraídos NÃO ficam em `EmailRecord.attributes`
+ * (que carrega só chaves de sistema, ex.: `messageId`, `oeeDedupeKey`) —
+ * vivem nas execuções de extração (`ExtractionRun.results`). `camposDoEmail`
+ * mescla attributes + results de todas as execuções (a mais recente vence).
  */
 
-/** Primeiro valor de `attributes` cuja CHAVE casa com o padrão (case-insensitive). */
-function valorPorChave(email: EmailRecord, padrao: RegExp): string | null {
-  for (const [chave, valor] of Object.entries(email.attributes)) {
+/** Mapa chave→valor com attributes de sistema + campos extraídos das execuções. */
+export function camposDoEmail(email: EmailRecord, runs: readonly ExtractionRun[]): Record<string, string> {
+  const campos: Record<string, string> = { ...email.attributes };
+  for (const campo of mergedExtractedFields(email.id, runs)) {
+    if (campo.value && campo.value.trim()) campos[campo.key] = campo.value.trim();
+  }
+  return campos;
+}
+
+/** Primeiro valor do mapa cuja CHAVE casa com o padrão (case-insensitive). */
+function valorPorChave(campos: Record<string, string>, padrao: RegExp): string | null {
+  for (const [chave, valor] of Object.entries(campos)) {
     if (padrao.test(chave) && typeof valor === 'string' && valor.trim()) return valor.trim();
   }
   return null;
@@ -28,13 +38,13 @@ function valorPorChave(email: EmailRecord, padrao: RegExp): string | null {
  *    de texto maior (`CHAMADO - INC10657587`); `INC-9` normaliza para `INC9`;
  * 2. chave com "inc" cujo valor é numérico (≥ 5 dígitos) — prefixa "INC".
  */
-export function valorInc(email: EmailRecord): string | null {
-  for (const valor of Object.values(email.attributes)) {
+export function valorInc(campos: Record<string, string>): string | null {
+  for (const valor of Object.values(campos)) {
     if (typeof valor !== 'string') continue;
     const completo = /\bINC\s*-?\s*(\d+)\b/i.exec(valor);
     if (completo) return `INC${completo[1]}`;
   }
-  for (const [chave, valor] of Object.entries(email.attributes)) {
+  for (const [chave, valor] of Object.entries(campos)) {
     if (!/\binc\b/i.test(chave)) continue;
     const digits = typeof valor === 'string' ? valor.replace(/\D/g, '') : '';
     if (digits.length >= 5) return `INC${digits}`;
@@ -43,12 +53,12 @@ export function valorInc(email: EmailRecord): string | null {
 }
 
 /**
- * INEP extraído: primeiro atributo cuja CHAVE contém "inep" com valor útil.
+ * INEP extraído: primeiro campo cuja CHAVE contém "inep" com valor útil.
  * O formulário só adota o valor quando é exatamente 8 dígitos (Spec §6.1);
  * fora disso, o INEP fica manual para não gravar dado inválido.
  */
-export function valorInep(email: EmailRecord): string | null {
-  const bruto = valorPorChave(email, /inep/i);
+export function valorInep(campos: Record<string, string>): string | null {
+  const bruto = valorPorChave(campos, /inep/i);
   return bruto && /^\d{8}$/.test(bruto) ? bruto : null;
 }
 
@@ -57,14 +67,14 @@ export function valorInep(email: EmailRecord): string | null {
  * prioridade; "descrição" entra só como fallback (o responsável definiu
  * ESCOPO = descrição de falha — 15/12/2026).
  */
-export function valorFalha(email: EmailRecord): string | null {
-  return valorPorChave(email, /falha/i) ?? valorPorChave(email, /descri/i);
+export function valorFalha(campos: Record<string, string>): string | null {
+  return valorPorChave(campos, /falha/i) ?? valorPorChave(campos, /descri/i);
 }
 
 /** Título exibido na lista e no modal: "INC… · INEP …"; sem INC/INEP → assunto. */
-export function tituloControle(email: EmailRecord): string {
-  const inc = valorInc(email);
-  const inep = valorInep(email);
+export function tituloControle(email: EmailRecord, campos: Record<string, string>): string {
+  const inc = valorInc(campos);
+  const inep = valorInep(campos);
   const partes: string[] = [];
   if (inc) partes.push(inc);
   if (inep) partes.push(`INEP ${inep}`);

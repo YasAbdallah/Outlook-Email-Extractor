@@ -9,8 +9,8 @@ import {
   type HistoricoStatusChamadoRecord,
 } from '@/controle-fust/types';
 import { services } from '@/services';
-import { valorFalha, valorInc, valorInep } from './campos';
-import type { EmailRecord } from '@/shared/types';
+import { valorFalha, valorInc, valorInep, camposDoEmail } from './campos';
+import type { EmailRecord, ExtractionRun } from '@/shared/types';
 
 /**
  * Estado da aba/modal do Controle FUST (Spec §5, §6.1, §10, §12):
@@ -46,6 +46,8 @@ export interface ControleFustUiState {
   controle: ControleFustRecord | null;
   chamado: ChamadoFustRecord | null;
   historico: HistoricoStatusChamadoRecord[];
+  /** Campos derivados do e-mail (attributes + resultados das execuções) — título do modal. */
+  campos: Record<string, string>;
   draft: ChamadoDraft;
   dirty: boolean;
   /** Número duplicado aguardando decisão "associar?" — UI mostra o diálogo de associação. */
@@ -73,7 +75,8 @@ export function extrairValorPorChave(email: EmailRecord, padrao: RegExp): string
   return null;
 }
 
-/** Pré-preenchimento do formulário a partir dos dados extraídos do e-mail (nunca do banco).
+/** Pré-preenchimento do formulário a partir dos campos derivados do e-mail
+ *  (attributes de sistema + campos extraídos das execuções — nunca do banco).
  *
  * Decisões do responsável (15/12/2026):
  * - Nº CHAMADO VIVO = INC extraído (valor com código completo ou chave "inc");
@@ -81,19 +84,19 @@ export function extrairValorPorChave(email: EmailRecord, padrao: RegExp): string
  *   para não gerar erro de validação ao criar o chamado);
  * - ESCOPO = descrição de falha extraída (chave "falha"; "descrição" como fallback).
  */
-export function baselineDoEmail(email: EmailRecord): ChamadoDraft {
+export function baselineDoEmail(email: EmailRecord, campos: Record<string, string>): ChamadoDraft {
   return {
-    numeroChamadoVivo: valorInc(email) ?? '',
-    inep: valorInep(email) ?? '',
+    numeroChamadoVivo: valorInc(campos) ?? '',
+    inep: valorInep(campos) ?? '',
     escola: '',
     uf: '',
     municipio: '',
     dataVivo: '',
-    escopo: valorFalha(email) ?? '',
+    escopo: valorFalha(campos) ?? '',
   };
 }
 
-const RASCUNHO_VAZIO: ChamadoDraft = baselineDoEmail({ attributes: {} } as EmailRecord);
+const RASCUNHO_VAZIO: ChamadoDraft = baselineDoEmail({ attributes: {} } as EmailRecord, {});
 
 function mensagemErro(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 500) : 'Erro desconhecido';
@@ -109,6 +112,7 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
   controle: null,
   chamado: null,
   historico: [],
+  campos: {},
   draft: RASCUNHO_VAZIO,
   dirty: false,
   duplicateNumero: null,
@@ -123,6 +127,20 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
     // Clicar na linha A e depois na B enquanto abrir(A) aguarda NÃO pode vincular o
     // resultado de A (controle/draft/chamado) ao e-mail B, nem apagar o estado de B.
     const geracao = get().geracaoAbrir + 1;
+    // Marca a tentativa como atual ANTES do primeiro await — senão a guarda
+    // pós-await compararia o token novo contra o valor antigo do store e toda
+    // primeira abertura morreria cedo.
+    set({ geracaoAbrir: geracao });
+    // Campos extraídos vivem nas execuções (ExtractionRun.results), não em attributes.
+    let runs: ExtractionRun[] = [];
+    try {
+      runs = await services.repos.runs.listByEmail(email.id);
+    } catch {
+      // Sem runs o formulário nasce manual — abrir não pode falhar por causa deles.
+    }
+    // Clique em outro e-mail durante a busca das execuções: esta tentativa morre aqui.
+    if (get().geracaoAbrir !== geracao) return;
+    const campos = camposDoEmail(email, runs);
     set({
       geracaoAbrir: geracao,
       emailId: email.id,
@@ -131,7 +149,8 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
       controle: null,
       chamado: null,
       historico: [],
-      draft: baselineDoEmail(email),
+      campos,
+      draft: baselineDoEmail(email, campos),
       dirty: false,
       duplicateNumero: null,
       error: null,
@@ -162,6 +181,7 @@ export const useControleFustStore = create<ControleFustUiState>((set, get) => ({
       controle: null,
       chamado: null,
       historico: [],
+      campos: {},
       draft: RASCUNHO_VAZIO,
       dirty: false,
       duplicateNumero: null,

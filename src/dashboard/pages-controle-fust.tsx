@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react';
 import { ControleFustRepository } from '@/controle-fust/repository-controle';
+import { services } from '@/services';
 import type { ControleFustRecord } from '@/controle-fust/types';
 import {
   Badge,
@@ -13,7 +14,7 @@ import {
 import { useUiStore, useT } from '@/ui/store';
 import type { EmailRecord } from '@/shared/types';
 import { filterAndSortControles, type ControleFustFilterState } from './controle-fust/controle-filters';
-import { tituloControle } from './controle-fust/campos';
+import { camposDoEmail, tituloControle } from './controle-fust/campos';
 import { statusControleLabelKeys, statusControleTone } from './controle-fust/controle-status';
 import { ControleFustModal } from './controle-fust/controle-modal';
 import { useControleFustStore } from './controle-fust/use-controle';
@@ -77,9 +78,12 @@ export function ControleFustPage() {
   const emails = useUiStore((state) => state.emails);
   const abrir = useControleFustStore((state) => state.abrir);
 
-  // Status do controle por e-mail, carregado em lote (sem N+1); recarrega ao mudar a lista
-  // e ao fechar o modal (abertura/status/criar/associar podem ter alterado registros).
+  // Status do controle e campos extraídos por e-mail, carregados em lote (sem N+1);
+  // recarrega ao mudar a lista e ao fechar o modal (abertura/status/criar/associar
+  // podem ter alterado registros).
   const [controlesPorEmail, setControlesPorEmail] = useState(new Map<string, ControleFustRecord>());
+  // Campos extraídos por e-mail (runs) — fonte do título derivado (INC + INEP).
+  const [camposPorEmail, setCamposPorEmail] = useState(new Map<string, Record<string, string>>());
   const [carregando, setCarregando] = useState(true);
   const [erroLista, setErroLista] = useState<string | null>(null);
   const [emailSelecionado, setEmailSelecionado] = useState<EmailRecord | null>(null);
@@ -87,7 +91,11 @@ export function ControleFustPage() {
     try {
       const lista = useUiStore.getState().emails;
       const mapa = await repositorioControles.listarPorEmails(lista.map((email) => email.id));
+      const runs = await services.repos.runs.listAll();
+      const campos = new Map<string, Record<string, string>>();
+      for (const email of lista) campos.set(email.id, camposDoEmail(email, runs));
       setControlesPorEmail(mapa);
+      setCamposPorEmail(campos);
       setErroLista(null);
     } catch (error) {
       setErroLista(mensagemErro(error));
@@ -112,8 +120,8 @@ export function ControleFustPage() {
   };
 
   const filtrados = useMemo(
-    () => filterAndSortControles(emails, controlesPorEmail, { search, status, dateFrom, dateTo, sortKey, sortDir }),
-    [emails, controlesPorEmail, search, status, dateFrom, dateTo, sortKey, sortDir],
+    () => filterAndSortControles(emails, controlesPorEmail, camposPorEmail, { search, status, dateFrom, dateTo, sortKey, sortDir }),
+    [emails, controlesPorEmail, camposPorEmail, search, status, dateFrom, dateTo, sortKey, sortDir],
   );
 
   // Paginação client-side do array em memória (padrão da EmailsPage).
@@ -201,7 +209,7 @@ export function ControleFustPage() {
                       onClick={() => selecionar(email)}
                       title={t('view')}
                     >
-                      <td className="max-w-64 truncate p-3">{tituloControle(email) || '—'}</td>
+                      <td className="max-w-64 truncate p-3">{tituloControle(email, camposPorEmail.get(email.id) ?? {}) || '—'}</td>
                       <td className="p-3">{formatDate(email.receivedAt ?? email.sentAt)}</td>
                       <td className="p-3">
                         {controle ? (

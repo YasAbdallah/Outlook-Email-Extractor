@@ -13,6 +13,8 @@ import { tituloControle } from './campos';
  *
  * E-mails com status `ignored` não aparecem na listagem (decisão do responsável,
  * 15/12/2026): sem dados úteis para controle, seriam ruído na aba.
+ * O título (pesquisa e ordenação) deriva dos campos extraídos das execuções
+ * (`ExtractionRun.results`) via `camposPorEmail` — INC + INEP, fallback assunto.
  */
 export type ControleFustSortKey = 'subject' | 'receivedAt' | 'status';
 
@@ -27,16 +29,21 @@ export interface ControleFustFilterState {
   sortDir: 'asc' | 'desc';
 }
 
-function titulo(email: EmailRecord): string {
-  // Título exibido = INC + INEP derivados do extraído; fallback: assunto
-  // (decisão do responsável, 15/12/2026 — a spec original dizia assunto).
-  return tituloControle(email);
+function titulo(email: EmailRecord, camposPorEmail: ReadonlyMap<string, Record<string, string>>): string {
+  // Título exibido = INC + INEP derivados dos campos extraídos das execuções;
+  // fallback: assunto (decisão do responsável, 15/12/2026 — a spec original dizia assunto).
+  return tituloControle(email, camposPorEmail.get(email.id) ?? {});
 }
 
-function sortValue(email: EmailRecord, key: ControleFustSortKey, controlesPorEmail: ReadonlyMap<string, ControleFustRecord>): string {
+function sortValue(
+  email: EmailRecord,
+  key: ControleFustSortKey,
+  controlesPorEmail: ReadonlyMap<string, ControleFustRecord>,
+  camposPorEmail: ReadonlyMap<string, Record<string, string>>,
+): string {
   switch (key) {
     case 'subject':
-      return titulo(email).toLocaleLowerCase('pt-BR');
+      return titulo(email, camposPorEmail).toLocaleLowerCase('pt-BR');
     case 'receivedAt':
       return email.receivedAt ?? email.sentAt ?? email.createdAt;
     case 'status': {
@@ -52,6 +59,7 @@ function sortValue(email: EmailRecord, key: ControleFustSortKey, controlesPorEma
 export function filterAndSortControles(
   emails: readonly EmailRecord[],
   controlesPorEmail: ReadonlyMap<string, ControleFustRecord>,
+  camposPorEmail: ReadonlyMap<string, Record<string, string>>,
   filters: ControleFustFilterState,
 ): EmailRecord[] {
   const term = filters.search.trim().toLocaleLowerCase('pt-BR');
@@ -67,12 +75,12 @@ export function filterAndSortControles(
       if (filters.dateTo && (!received || received > filters.dateTo)) return false;
     }
     if (!term) return true;
-    return titulo(email).toLocaleLowerCase('pt-BR').includes(term);
+    return titulo(email, camposPorEmail).toLocaleLowerCase('pt-BR').includes(term);
   });
   const direction = filters.sortDir === 'asc' ? 1 : -1;
   return [...filtered].sort((a, b) => {
-    const valueA = sortValue(a, filters.sortKey, controlesPorEmail);
-    const valueB = sortValue(b, filters.sortKey, controlesPorEmail);
+    const valueA = sortValue(a, filters.sortKey, controlesPorEmail, camposPorEmail);
+    const valueB = sortValue(b, filters.sortKey, controlesPorEmail, camposPorEmail);
     const comparison = valueA.localeCompare(valueB, 'pt-BR', { numeric: true });
     return comparison !== 0 ? comparison * direction : a.id.localeCompare(b.id);
   });

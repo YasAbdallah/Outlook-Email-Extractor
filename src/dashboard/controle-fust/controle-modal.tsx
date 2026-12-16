@@ -52,6 +52,7 @@ export function ControleFustModal({ email, onClose }: { email: EmailRecord; onCl
   const controle = useControleFustStore((state) => state.controle);
   const chamado = useControleFustStore((state) => state.chamado);
   const historico = useControleFustStore((state) => state.historico);
+const campos = useControleFustStore((state) => state.campos);
   const draft = useControleFustStore((state) => state.draft);
   const dirty = useControleFustStore((state) => state.dirty);
   const loading = useControleFustStore((state) => state.loading);
@@ -106,7 +107,7 @@ export function ControleFustModal({ email, onClose }: { email: EmailRecord; onCl
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
-                <ReadOnly label={t('titulo')} value={tituloControle(email) || '—'} />
+                <ReadOnly label={t('titulo')} value={tituloControle(email, campos) || '—'} />
                 <ReadOnly label={t('receivedAt')} value={formatDate(email.receivedAt ?? email.sentAt)} />
               </div>
               {!comChamado ? (

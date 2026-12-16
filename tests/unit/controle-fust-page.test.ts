@@ -3,6 +3,7 @@ import {
   filterAndSortControles,
   type ControleFustFilterState,
 } from '@/dashboard/controle-fust/controle-filters';
+import { camposDoEmail, tituloControle } from '@/dashboard/controle-fust/campos';
 import {
   baselineDoEmail,
   extrairValorPorChave,
@@ -11,7 +12,7 @@ import {
 import { getDb } from '@/persistence/db';
 import { CONTROLE_FUST_STATUS_DEFAULT, type ControleFustRecord } from '@/controle-fust/types';
 import { services } from '@/services';
-import type { EmailRecord } from '@/shared/types';
+import type { EmailRecord, ExtractionRun } from '@/shared/types';
 import { makeEmail } from '../helpers';
 
 /**
@@ -41,6 +42,33 @@ function controleFabricado(email: EmailRecord, id: string): ControleFustRecord {
   };
 }
 
+/** Run de extração sintética para os campos derivados (schema mínimo do ExtractionRun). */
+function runDe(email: EmailRecord, id: string, results: Array<{ key: string; value: string | null }>, startedAt = '2026-01-01T00:00:00.000Z'): ExtractionRun {
+  return {
+    id,
+    emailId: email.id,
+    profileId: null,
+    profileVersion: null,
+    startedAt,
+    finishedAt: startedAt,
+    status: 'completed',
+    methodSummary: [],
+    results: results.map((field) => ({
+      key: field.key,
+      label: field.key,
+      value: field.value,
+      rawValue: field.value,
+      originalValue: field.value,
+      method: 'test',
+      validationStatus: 'valid',
+      manuallyEdited: false,
+      editedAt: null,
+    })),
+    validationSummary: { valid: results.length, invalid: 0, missing: 0 },
+    errorSummary: null,
+  };
+}
+
 const filtrosBase = (): ControleFustFilterState => ({
   search: '',
   status: 'all',
@@ -49,6 +77,9 @@ const filtrosBase = (): ControleFustFilterState => ({
   sortKey: 'receivedAt',
   sortDir: 'desc',
 });
+
+/** Mapa de campos derivados vazio (e-mails sem extração). */
+const camposVazios = new Map<string, Record<string, string>>();
 
 describe('useControleFustStore — abrir (idempotência percebida pela UI)', () => {
   beforeEach(() => {
@@ -74,33 +105,33 @@ describe('useControleFustStore — abrir (idempotência percebida pela UI)', () 
     expect(await contar('historicoStatusChamado')).toBe(0);
   });
 
-  it('email sem dados extraídos → rascunho vazio; atributos de INC/INEP/falha pré-preenchem nº, INEP e ESCOPO', () => {
-    const vazio = baselineDoEmail(makeEmail({ attributes: { cor: 'azul' } }));
+  it('email sem dados extraídos → rascunho vazio; campos das execuções pré-preenchem nº, INEP e ESCOPO', () => {
+    const vazio = baselineDoEmail(makeEmail({ attributes: { cor: 'azul' } }), {});
     expect(vazio.numeroChamadoVivo).toBe('');
     expect(vazio.inep).toBe('');
     expect(vazio.escopo).toBe('');
 
-    const email = makeEmail({
-      attributes: {
-        'Descrição da Falha': 'Sem sincronização',
-        'Número do INC': '10657587',
-        INEP: '00012345',
-        cor: 'azul',
-      },
-    });
-    const baseline = baselineDoEmail(email);
+    // Caminho real: os campos extraídos vivem nas EXECUÇÕES (ExtractionRun.results),
+    // não em attributes — fonte única `camposDoEmail`.
+    const email = makeEmail({ attributes: { cor: 'azul' } });
+    const runs = [runDe(email, 'run-1', [
+      { key: 'Descrição da Falha', value: 'Sem sincronização' },
+      { key: 'Número do INC', value: '10657587' },
+      { key: 'INEP', value: '00012345' },
+    ])];
+    const baseline = baselineDoEmail(email, camposDoEmail(email, runs));
     expect(baseline.escopo).toBe('Sem sincronização'); // chave "falha" — decisão 15/12/2026
     expect(baseline.numeroChamadoVivo).toBe('INC10657587'); // chave "inc" + dígitos → prefixa INC
     expect(baseline.inep).toBe('00012345'); // 8 dígitos → pré-preenchido
 
     // INEP extraído fora do formato (≠ 8 dígitos) fica manual — não grava dado inválido.
-    const inepRuim = baselineDoEmail(makeEmail({ attributes: { INEP: '0001234' } }));
+    const inepRuim = baselineDoEmail(email, camposDoEmail(email, [runDe(email, 'run-2', [{ key: 'INEP', value: '0001234' }])]));
     expect(inepRuim.inep).toBe('');
 
     // INC completo dentro do valor (independe da chave), com normalização de hífen.
-    const porValor = baselineDoEmail(makeEmail({ attributes: { detalhe: 'CHAMADO - INC10657587' } }));
+    const porValor = baselineDoEmail(email, camposDoEmail(email, [runDe(email, 'run-3', [{ key: 'detalhe', value: 'CHAMADO - INC10657587' }])]));
     expect(porValor.numeroChamadoVivo).toBe('INC10657587');
-    const porHifen = baselineDoEmail(makeEmail({ attributes: { registro: 'INC-9' } }));
+    const porHifen = baselineDoEmail(email, { registro: 'INC-9' });
     expect(porHifen.numeroChamadoVivo).toBe('INC9');
     expect(extrairValorPorChave(email, /inexistente/i)).toBeNull();
   });
@@ -141,6 +172,10 @@ describe('useControleFustStore — corrida entre e-mails (token de geração)', 
     });
     try {
       const abrirA = useControleFustStore.getState().abrir(emailA);
+      // A fase de execuções (`runs`) agora precede o `execute`: aguarda A chegar
+      // ao `execute` pendente antes de clicar B (comportamento novo — A só abre
+      // se ainda for a seleção mais recente).
+      await vi.waitFor(() => expect(espiar).toHaveBeenCalledWith(emailA));
       await useControleFustStore.getState().abrir(emailB);
 
       const estadoB = useControleFustStore.getState();
@@ -174,6 +209,7 @@ describe('useControleFustStore — corrida entre e-mails (token de geração)', 
     });
     try {
       const abrirA = useControleFustStore.getState().abrir(emailA); // pendente
+      await vi.waitFor(() => expect(espiar).toHaveBeenCalledWith(emailA));
       await useControleFustStore.getState().abrir(emailB); // falha → erro de B
 
       const estadoB = useControleFustStore.getState();
@@ -201,6 +237,8 @@ describe('useControleFustStore — corrida entre e-mails (token de geração)', 
     });
     try {
       const abrirB = useControleFustStore.getState().abrir(emailB); // pendente
+      // O `execute` só é chamado depois da fase de execuções — espera chegar lá.
+      await vi.waitFor(() => expect(espiar).toHaveBeenCalledWith(emailB));
       useControleFustStore.getState().setDraft({ numeroChamadoVivo: 'EDITADO' }); // mesma geração
       resolverB!({ controle: controleFabricado(emailB, 'controle-B'), created: true });
       await abrirB;
@@ -322,12 +360,12 @@ describe('filterAndSortControles — lista (pesquisa + filtros combináveis + or
   ]);
 
   it('sem filtros: lista TODOS os e-mails (mesmo sem controle), ordenados por recebimento desc', () => {
-    const lista = filterAndSortControles(emails, controlesPorEmail, filtrosBase());
+    const lista = filterAndSortControles(emails, controlesPorEmail, camposVazios, filtrosBase());
     expect(lista.map((email) => email.id)).toEqual([semControle.id, andamento.id, pendente.id]);
   });
 
   it('pesquisa por título (case-insensitive) + filtro por status do controle, combináveis', () => {
-    const lista = filterAndSortControles(emails, controlesPorEmail, {
+    const lista = filterAndSortControles(emails, controlesPorEmail, camposVazios, {
       ...filtrosBase(),
       search: 'chamado',
       status: 'EM ANDAMENTO',
@@ -336,14 +374,14 @@ describe('filterAndSortControles — lista (pesquisa + filtros combináveis + or
   });
 
   it('filtro por status exclui e-mails sem controle; período de recebimento filtra isolado', () => {
-    expect(filterAndSortControles(emails, controlesPorEmail, { ...filtrosBase(), status: 'PENDENTE PREENCHIMENTO' }).map((email) => email.id)).toEqual([pendente.id]);
+    expect(filterAndSortControles(emails, controlesPorEmail, camposVazios, { ...filtrosBase(), status: 'PENDENTE PREENCHIMENTO' }).map((email) => email.id)).toEqual([pendente.id]);
     expect(
-      filterAndSortControles(emails, controlesPorEmail, { ...filtrosBase(), dateFrom: '2026-01-25' }).map((email) => email.id),
+      filterAndSortControles(emails, controlesPorEmail, camposVazios, { ...filtrosBase(), dateFrom: '2026-01-25' }).map((email) => email.id),
     ).toEqual([semControle.id]);
   });
 
   it('ordenação por status segue a ordem do domínio (e-mails sem controle ao final)', () => {
-    const lista = filterAndSortControles(emails, controlesPorEmail, { ...filtrosBase(), sortKey: 'status', sortDir: 'asc' });
+    const lista = filterAndSortControles(emails, controlesPorEmail, camposVazios, { ...filtrosBase(), sortKey: 'status', sortDir: 'asc' });
     expect(lista.map((email) => email.id)).toEqual([pendente.id, andamento.id, semControle.id]);
   });
 
@@ -355,26 +393,32 @@ describe('filterAndSortControles — lista (pesquisa + filtros combináveis + or
       sourceMessageId: 'msg-ig1',
       identityKey: 'msg:msg-ig1',
     });
-    const lista = filterAndSortControles([pendente, ignorado, andamento], controlesPorEmail, filtrosBase());
+    const lista = filterAndSortControles([pendente, ignorado, andamento], controlesPorEmail, camposVazios, filtrosBase());
     expect(lista.map((email) => email.id)).toEqual([andamento.id, pendente.id]); // ignorado fora, ordem de recebimento desc
   });
 
-  it('título exibido = INC + INEP derivados do extraído; pesquisa encontra por INC e por INEP', () => {
+  it('título exibido = INC + INPE derivados das EXECUÇÕES; pesquisa encontra por INC e por INEP', () => {
     const comInc = makeEmail({
       subject: 'Assunto irrelevante para a lista',
-      attributes: { 'Número do INC': '10657587', INEP: '00012345' },
       receivedAt: '2026-01-15T10:00:00.000Z',
       sourceMessageId: 'msg-inc1',
       identityKey: 'msg:msg-inc1',
     });
-    const mapaVazio = new Map<string, never>();
+    // Caminho real: os campos extraídos vêm das execuções (ExtractionRun.results).
+    const camposComInc = new Map([[comInc.id, camposDoEmail(comInc, [runDe(comInc, 'run-inc', [
+      { key: 'Número do INC', value: '10657587' },
+      { key: 'INEP', value: '00012345' },
+    ])])]]);
+    const controlesVazios = new Map<string, ControleFustRecord>();
 
-    // Pesquisa acha pelo INC e pelo INPE — o título derivado entra na busca.
-    expect(filterAndSortControles([comInc], mapaVazio, { ...filtrosBase(), search: 'INC10657587' })).toHaveLength(1);
-    expect(filterAndSortControles([comInc], mapaVazio, { ...filtrosBase(), search: '00012345' })).toHaveLength(1);
-    // Sem INC/INEP no e-mail: fallback para o assunto do e-mail.
-    expect(filterAndSortControles([pendente], mapaVazio, { ...filtrosBase(), search: 'Chamado A' })).toHaveLength(1);
+    expect(tituloControle(comInc, camposComInc.get(comInc.id) ?? {})).toBe('INC10657587 · INEP 00012345');
+
+    // Pesquisa acha pelo INC e pelo INEP — o título derivado entra na busca.
+    expect(filterAndSortControles([comInc], controlesVazios, camposComInc, { ...filtrosBase(), search: 'INC10657587' })).toHaveLength(1);
+    expect(filterAndSortControles([comInc], controlesVazios, camposComInc, { ...filtrosBase(), search: '00012345' })).toHaveLength(1);
+    // Sem campos extraídos: fallback para o assunto do e-mail.
+    expect(filterAndSortControles([pendente], controlesVazios, camposVazios, { ...filtrosBase(), search: 'Chamado A' })).toHaveLength(1);
     // E-mail ignorado com INC/INEP segue fora da lista.
-    expect(filterAndSortControles([{ ...comInc, status: 'ignored' } as never], mapaVazio, filtrosBase())).toHaveLength(0);
+    expect(filterAndSortControles([{ ...comInc, status: 'ignored' } as never], controlesVazios, camposComInc, filtrosBase())).toHaveLength(0);
   });
 });
