@@ -16,8 +16,6 @@ import { stripUiButtonText } from '@/shared/utils/text';
 
 const ASSUNTO_REAL =
   'MANUTENÇÃO - SPREAD - INEP 24296317 - CMEI JOANITA ARRUDA CAMARA - ID 2149062 - CHAMADO INC10723129Resumir este email';
-const CORPO_REAL =
-  'FW Down, favor verificar infra, bem como se o equipamento está ligado/conectado.\n\nAtenciosamente,\nNOC Vivo';
 
 describe('valorInc (nº do chamado VIVO)', () => {
   it('extrai do ASSUNTO quando o perfil não produz campo "inc"', () => {
@@ -81,16 +79,49 @@ describe('valorInep', () => {
   });
 });
 
-describe('valorFalha (ESCOPO = descrição da falha, não o corpo completo)', () => {
-  it('extrai o PRIMEIRO PARÁGRAFO do corpo', () => {
-    const email = makeEmail({ attributes: {}, normalizedBodyText: CORPO_REAL });
-    expect(valorFalha(email)).toBe('FW Down, favor verificar infra, bem como se o equipamento está ligado/conectado.');
+describe('valorFalha (ESCOPO = APENAS a descrição da falha)', () => {
+  /** Estrutura real do e-mail do NOC: a falha fica ROTULADA no corpo. */
+  const CORPO_NOC = [
+    'MANUTENÇÃO - SPREAD',
+    '',
+    'INEP: 24296317',
+    'Escola: CMEI JOANITA ARRUDA CAMARA',
+    'Descrição da falha: FW Down, favor verificar infra, bem como se o equipamento está ligado/conectado.',
+    '',
+    'Status: em atendimento',
+    '',
+    'Atenciosamente,',
+    'NOC Vivo',
+  ].join('\n');
+
+  it('extrai a seção ROTULADA — não o corpo completo nem o 1º parágrafo', () => {
+    const email = makeEmail({ attributes: {}, normalizedBodyText: CORPO_NOC });
+    expect(valorFalha(email)).toBe(
+      'FW Down, favor verificar infra, bem como se o equipamento está ligado/conectado.',
+    );
+  });
+
+  it('descrição em várias linhas, até a próxima seção rotulada', () => {
+    const email = makeEmail({
+      attributes: {},
+      normalizedBodyText:
+        'Chamado aberto.\nDescrição da falha: FW Down.\nEquipamento sem conexão.\nEscola: CMEI Teste',
+    });
+    expect(valorFalha(email)).toBe('FW Down.\nEquipamento sem conexão.');
+  });
+
+  it('sem rótulo de falha no corpo → null (campo fica MANUAL, não inventa dado)', () => {
+    const email = makeEmail({
+      attributes: {},
+      normalizedBodyText: 'Prezados,\n\nSem informações estruturadas sobre a falha.',
+    });
+    expect(valorFalha(email)).toBeNull();
   });
 
   it('prioriza o atributo de falha do perfil', () => {
     const email = makeEmail({
       attributes: { 'descrição da falha': 'Falha de link' },
-      normalizedBodyText: CORPO_REAL,
+      normalizedBodyText: CORPO_NOC,
     });
     expect(valorFalha(email)).toBe('Falha de link');
   });

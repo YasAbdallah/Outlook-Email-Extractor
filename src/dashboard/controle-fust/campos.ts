@@ -1,5 +1,5 @@
 import type { EmailRecord } from '@/shared/types';
-import { stripUiButtonText } from '@/shared/utils/text';
+import { stripSignature, stripUiButtonText } from '@/shared/utils/text';
 
 /**
  * Campos derivados dos dados extraídos do e-mail (aba Controle FUST).
@@ -86,21 +86,41 @@ export function valorInep(email: EmailRecord): string | null {
 }
 
 /**
- * Descrição de falha (ESCOPO da spec §6.1): chave contendo "falha" tem
- * prioridade; "descri" entra como fallback. Sem atributo correspondente,
- * usa o PRIMEIRO PARÁGRAFO do corpo — a decisão do responsável (16/12/2026)
- * é Escopo ≠ corpo completo.
+ * Descrição de falha (ESCOPO da spec §6.1 — `chamados.descricao_problema`):
+ * SOMENTE a descrição da falha — nunca o corpo completo nem o primeiro
+ * parágrafo. Ordem:
+ * 1. atributo do perfil (chave "falha"/"descri");
+ * 2. seção ROTULADA no corpo ("Descrição da falha: …", "Falha: …",
+ *    "Problema: …") — do rótulo até a próxima seção rotulada;
+ * 3. sem descrição identificável → null: o campo fica MANUAL em vez de
+ *    receber texto errado (decisão do responsável, 16/12/2026).
  */
 export function valorFalha(email: EmailRecord): string | null {
   const porAtributo = valorPorChave(email, /falha/i) ?? valorPorChave(email, /descri/i);
   if (porAtributo) return porAtributo;
-  const corpo = corpoTexto(email);
+  return descricaoFalhaNoCorpo(corpoTexto(email));
+}
+
+/** Rótulos (no início de linha) que abrem a seção da descrição da falha. */
+const ROTULO_FALHA =
+  /^[ \t]*(?:descri[çc][ãa]o(?:\s+da\s+falha)?|falha|problema|ocorr[êe]ncia)[ \t]*[:-][ \t]*/im;
+
+/** Linha CURTA que abre outra seção rotulada do formulário do NOC
+ * ("Escola: …", "Status: …"). Linhas longas com ":" são texto corrido da
+ * própria descrição — não cortam. */
+const ROTULO_OUTRA_SECAO = /^[ \t]*[^\n:]{1,38}:[^\n]{0,30}(?:\n|$)/m;
+
+function descricaoFalhaNoCorpo(corpo: string): string | null {
   if (!corpo) return null;
-  const primeiroParagrafo = corpo
-    .split(/\n\s*\n/)
-    .map((parte) => parte.replace(/\s+/g, ' ').trim())
-    .find((parte) => parte.length > 0);
-  return primeiroParagrafo ? stripUiButtonText(primeiroParagrafo) : null;
+  const semAssinatura = stripSignature(corpo) ?? corpo;
+  const rotulo = ROTULO_FALHA.exec(semAssinatura);
+  if (!rotulo) return null;
+  const resto = semAssinatura.slice(rotulo.index + rotulo[0].length);
+  // A descrição pode ocupar várias linhas: corta na PRÓXIMA seção rotulada
+  // ("Escola: …", "Status: …") — não no primeiro parágrafo.
+  const corte = resto.search(ROTULO_OUTRA_SECAO);
+  const bruto = (corte >= 0 ? resto.slice(0, corte) : resto).trim();
+  return stripUiButtonText(bruto) || null;
 }
 
 /**
