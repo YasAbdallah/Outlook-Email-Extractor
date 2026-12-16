@@ -13,3 +13,4 @@ test-results/
 .opencode/
 .impeccable/*
 !.impeccable/critique/
+.worktrees/
