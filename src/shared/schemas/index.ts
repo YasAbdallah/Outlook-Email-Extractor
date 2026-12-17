@@ -321,7 +321,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('type', [
     payload: z.object({
       identityKey: z.string().min(1),
       folderKey: z.string().min(1),
-      state: z.enum(['queued', 'processing', 'completed', 'failed', 'ignored']),
+      state: z.enum(['queued', 'processing', 'completed', 'failed', 'ignored', 'retry_pending']),
       attempts: z.number().int().min(1).optional(),
       errorMessage: z.string().max(300).nullable().optional(),
     }),

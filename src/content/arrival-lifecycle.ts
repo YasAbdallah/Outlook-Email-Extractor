@@ -28,7 +28,13 @@ export function emailStatusFor(state: ArrivalStateValue): EmailStatusValue {
 }
 
 /** Estados que o ARRIVAL_STATE pode REPORTAR (payload do schema). */
-export type ReportedArrivalState = 'queued' | 'processing' | 'completed' | 'failed' | 'ignored';
+export type ReportedArrivalState =
+  | 'queued'
+  | 'processing'
+  | 'completed'
+  | 'failed'
+  | 'ignored'
+  | 'retry_pending';
 
 /**
  * Criação de registro de ciclo de vida: SOMENTE `processing` cria (marcador

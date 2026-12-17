@@ -60,7 +60,17 @@ export async function send(request: RuntimeRequest): Promise<unknown> {
   }
   const raw = await chrome.runtime.sendMessage(request);
   const parsed = statusSchema.safeParse(raw);
-  return parsed.success ? parsed.data.data : null;
+  if (!parsed.success) return null;
+  // Resposta de ERRO do background ({ ok: false, error }): PROPAGA — seguir
+  // em frente retornava undefined e "pausava" o monitoramento silenciosamente.
+  if (parsed.data.ok === false) {
+    throw new Error(
+      typeof parsed.data.error === 'string' && parsed.data.error
+        ? parsed.data.error
+        : 'o background recusou a requisição',
+    );
+  }
+  return parsed.data.data;
 }
 
 export async function getStatus(): Promise<StatusData> {

@@ -48,7 +48,11 @@ export function emailToRow(email: EmailRecord): Record<(typeof CSV_COLUMNS)[numb
 
 function csvCell(value: string): string {
   const safe = value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
-  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  // Neutralização de CSV formula injection: célula que começa com =, +, -, @
+  // ou TAB pode executar como fórmula no Excel — prefixa apóstrofo (entrada
+  // de e-mail é NÃO CONFIÁVEL, docs/AGENTS.md §Segurança).
+  const blindado = /^[=+\-@\t]/.test(safe) ? `'${safe}` : safe;
+  return /[",\r\n]/.test(blindado) ? `"${blindado.replace(/"/g, '""')}"` : blindado;
 }
 
 export function toCsv(emails: readonly EmailRecord[]): string {
@@ -69,7 +73,8 @@ export function rowsToCsv(columns: readonly ExportColumn[], rows: readonly Expor
   for (const row of rows) {
     lines.push(columns.map((column) => csvCell(row[column.id] ?? '')).join(','));
   }
-  return lines.join('\r\n');
+  // BOM no início: o Excel pt-BR abre UTF-8 sem BOM com acentos corrompidos.
+  return `\uFEFF${lines.join('\r\n')}`;
 }
 
 /** XLSX genérico (mesmo OOXML mínimo) com colunas escolhidas pelo usuário. */

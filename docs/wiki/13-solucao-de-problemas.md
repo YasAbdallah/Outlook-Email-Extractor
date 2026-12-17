@@ -142,6 +142,10 @@ detecções e processamentos.
 | **Falha de autenticação nos logs da API (`caching_sha2_password`)** | Versão antiga da API sem `allowPublicKeyRetrieval` no pool — atualize o repositório (`git pull`) e recrie o serviço: `docker compose up -d --force-recreate api`. |
 | **A aba Controle FUST não mostra os dados do banco** | A API só é usada quando o **Endereço** está preenchido em Configurações. Sem ele, a aba mantém o fluxo local (IndexedDB). |
 | **`Permitir acesso` não aparece / permissão negada** | O endereço precisa ser uma URL válida (`http://…`). Rejeitou a permissão? Clique no botão de novo e aceite. |
+| **`API 429 — Muitas requisições`** | Rate-limit da API (60/min em leitura, 10/min em gravação por endereço). Aguarde alguns instantes e repita. |
+| **`Falha ao exportar` no cartão MySQL (.sql) dos chamados** | Falha do IndexedDB ao ler os chamados — o erro é exibido no cartão. Recarregue a extensão e tente de novo. |
+| **Log `[OEE] chegada ignorada · teto de tentativas`** | O e-mail falhou 3× (o corpo nunca carrega no painel) e foi **ignorado de propósito** para não travar a fila. Abra o e-mail manualmente; se o corpo abrir, a próxima chegada extrai. |
+| **Log `Falha na extração · corpo não disponível` e o e-mail não vira registro** | A extração falhou e a mensagem **não** foi marcada como processada — ela será re-tentada automaticamente (até 3 tentativas). Não é perda de dados. |
 | **Script SQL falha no import inteiro** | Versão antiga do export (lote único). Exporte de novo — o formato atual grava **uma instrução por chamado**: uma FK falha derruba só a linha dela (`SHOW WARNINGS` lista). |
 
 ## Como obter mais informações

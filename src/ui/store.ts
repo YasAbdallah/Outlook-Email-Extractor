@@ -254,7 +254,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     try {
       await services.deleteEmails.deleteAllExtensionData();
       await get().loadAll();
-      set({ selectedEmailId: null, checkedIds: [], notice: 'Alterações salvas.' });
+      set({ selectedEmailId: null, checkedIds: [], notice: 'Dados excluídos.' });
     } catch (error) {
       set({ error: errorMessage(error) });
     }

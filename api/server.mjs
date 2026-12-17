@@ -19,7 +19,12 @@ import express from 'express';
 import mysql from 'mysql2/promise';
 
 const PORT = Number(process.env.API_PORT ?? 3000);
+if (!Number.isFinite(PORT)) {
+  console.error('[api] API_PORT inválida:', process.env.API_PORT);
+  process.exit(1);
+}
 const TOKEN = process.env.API_TOKEN ?? '';
+const TOKEN_HASH = crypto.createHash('sha256').update(TOKEN).digest();
 const MYSQL_HOST = process.env.MYSQL_HOST ?? 'db';
 const MYSQL_USER = process.env.MYSQL_USER ?? 'projeto_fust';
 const MYSQL_PASSWORD = process.env.MYSQL_PASSWORD ?? '';
@@ -68,7 +73,7 @@ app.get('/health', (_req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/chamados', async (req, res) => {
+app.get('/chamados', limitar(60), async (req, res) => {
   if (!autenticado(req)) return res.status(401).json({ error: 'Token inválido ou ausente.' });
   try {
     const [linhas] = await pool.query(
@@ -95,7 +100,7 @@ app.get('/chamados', async (req, res) => {
   }
 });
 
-app.post('/chamados', async (req, res) => {
+app.post('/chamados', limitar(10), async (req, res) => {
   if (!autenticado(req)) return res.status(401).json({ error: 'Token inválido ou ausente.' });
   const corpo = req.body ?? {};
   const numero = texto(corpo.numeroChamadoVivo, 50);
@@ -105,7 +110,10 @@ app.post('/chamados', async (req, res) => {
   const escola = texto(corpo.escola, 255);
   const uf = texto(corpo.uf, 2);
   const municipio = texto(corpo.municipio, 150);
-  const dataVivo = texto(corpo.dataVivo, 10); // yyyy-mm-dd
+  const dataVivo = texto(corpo.dataVivo, 10);
+  if (dataVivo !== null && !/^\d{4}-\d{2}-\d{2}$/.test(dataVivo)) {
+    return res.status(400).json({ error: 'dataVivo deve ser yyyy-mm-dd.' });
+  }
   const descricao = texto(corpo.descricaoProblema);
 
   try {

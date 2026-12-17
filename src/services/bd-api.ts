@@ -59,6 +59,8 @@ async function pedir(url: string, token: string, init?: RequestInit): Promise<Re
   const resposta = await fetch(url, {
     ...init,
     headers: { 'x-api-token': token, ...(init?.headers ?? {}) },
+    // Rede pendurada não pode deixar a UI sem resposta: timeout de 10 s.
+    signal: AbortSignal.timeout(10_000),
   });
   if (!resposta.ok) {
     let detalhe = '';

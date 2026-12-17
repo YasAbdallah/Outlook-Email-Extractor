@@ -39,7 +39,7 @@ export function ExportPage() {
     if (format === 'json') {
       downloadBlob(
         new Blob([JSON.stringify({ kind: 'extracted', schemaVersion: SCHEMA_VERSION, exportedAt: new Date().toISOString(), columns: columns.map((c) => c.label), rows }, null, 2)], { type: 'application/json' }),
-        `dados-extrados-${date}.json`,
+        `dados-extraidos-${date}.json`,
       );
     } else if (format === 'csv') {
       downloadBlob(new Blob([rowsToCsv(columns, rows)], { type: 'text/csv;charset=utf-8' }), `dados-extraidos-${date}.csv`);
@@ -56,21 +56,25 @@ export function ExportPage() {
    * projeto_fust (tabelas inep + chamados do schema documentado). Dados não
    * saem da máquina: o arquivo é importado manualmente pelo responsável. */
   const exportMysql = async (): Promise<void> => {
-    const repositorio = new ChamadosFustRepository();
-    const chamados = await repositorio.listarTodos();
-    if (chamados.length === 0) {
-      setMessage(t('mysqlNada'));
-      return;
+    try {
+      const repositorio = new ChamadosFustRepository();
+      const chamados = await repositorio.listarTodos();
+      if (chamados.length === 0) {
+        setMessage(t('mysqlNada'));
+        return;
+      }
+      const dump = chamadosToMysqlDump(chamados);
+      const date = new Date().toISOString().slice(0, 10);
+      downloadBlob(
+        new Blob([dump.sql], { type: 'text/plain;charset=utf-8' }),
+        `projeto_fust_chamados-${date}.sql`,
+      );
+      setMessage(
+        `${t('mysqlExportado')}: ${dump.exportados}${dump.ignorados > 0 ? ` · ${t('mysqlIgnorados')}: ${dump.ignorados}` : ''}`,
+      );
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Falha ao exportar');
     }
-    const dump = chamadosToMysqlDump(chamados);
-    const date = new Date().toISOString().slice(0, 10);
-    downloadBlob(
-      new Blob([dump.sql], { type: 'text/plain;charset=utf-8' }),
-      `projeto_fust_chamados-${date}.sql`,
-    );
-    setMessage(
-      `${t('mysqlExportado')}: ${dump.exportados}${dump.ignorados > 0 ? ` · ${t('mysqlIgnorados')}: ${dump.ignorados}` : ''}`,
-    );
   };
 
   const exportRecords = (format: 'json' | 'csv' | 'xlsx'): void => {

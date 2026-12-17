@@ -115,3 +115,45 @@ registrar a limitaÃ§Ã£o e apresentar alternativas antes de avanÃ§ar.
 Todas as funcionalidades incluÃ­das em `REQUIREMENTS.md` devem estar
 implementadas ou explicitamente marcadas como limitaÃ§Ã£o aceita. Nenhuma
 limitaÃ§Ã£o tÃ©cnica deve ser escondida do usuÃ¡rio.
+
+## Auditoria de qualidade (2026-12-17) — corrigido e pendências
+
+### Corrigido nesta passada
+
+- [ALTA] Leitura assistida extraía com o scan SUPRIMIDO (janela de mutações
+  2 s > delay 1,5 s) — agora usa runScan(false) deliberado (openRows e
+  restoreSelectedRow).
+- [ALTA] Chegada com corpo que nunca carrega NÃO marca mais baseline/
+  aliases — vai para retry_pending (re-detectada no próximo scan, respeitando
+  o teto de tentativas); estado retry_pending propagado ao schema/background.
+- [ALTA] Teto de tentativas (ARRIVAL_MAX_ATTEMPTS=3) agora é consultado via
+  canEnqueue antes de enfileirar — identidade venenosa vira ignored (sem loop
+  infinito limitado só pelo cooldown).
+- [MEDIO] send() propaga erro do background ({ok:false}) — fim do
+  'monitoramento pausado' silencioso e enganoso.
+- [MEDIO] API: comparação de token em tempo constante (SHA-256 +
+  timingSafeEqual), rate-limit em memória (GET 60/min, POST 10/min), 409 sem
+  vazamento do erro interno, dataVivo validado (yyyy-mm-dd), API_PORT com
+  guarda, statusValido com WHERE pontual.
+- [MEDIO] CSV: neutralização de formula injection (=, +, -, @ no início da
+  célula) e BOM UTF-8 (Excel pt-BR).
+- [MEDIO] bd-api: AbortSignal.timeout(10 s) nas três chamadas.
+- [MEDIO] exportMysql com try/catch e feedback na UI.
+- [BAIXA] notice do deleteAllData corrigido ('Dados excluídos.');
+  ensureBaseline redundante removido.
+
+### Pendências (documentadas — prioridade sugerida)
+
+- [MEDIO] Testes da API (supertest + mock do pool): 401/400/upsert idempotente.
+- [MEDIO] Feedback de UI no modal quando o POST ao banco falha (hoje só log).
+- [MEDIO] Paginação do GET /chamados (LIMIT/OFFSET) + usePagination na
+  BancosChamadosView (cresce linear com o banco).
+- [MEDIO] Testes de integração do orquestrador de chegadas (supressão ×
+  delay, baseline prematuro, reentrada).
+- [BAIXA] Poda dos Maps de cooldown/tentativas no fim de cada passada.
+- [BAIXA] rowId (sweepAllHistory) ainda usa fallback fnv1a(texto) — reusar
+  rowIdentity e descartar linha sem identidade.
+- [BAIXA] A11y das tabelas (scope nos th, truncamento acessível).
+- [BAIXA] Upgrade incremental de dependências (Playwright 1.50?8.x, TS,
+  React 19, ESLint 10) — Playwright primeiro (afeta Chrome atual).
+

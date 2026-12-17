@@ -4,6 +4,7 @@ import {
   adapter,
   contextValid,
   getStatus,
+  runScan,
   scanOnce,
   send,
   warnContext,
@@ -213,7 +214,7 @@ async function restoreSelectedRow(id: string, status: StatusData): Promise<void>
   if (!row) return;
   openRow(row);
   await new Promise((resolve) => setTimeout(resolve, status.autoOpenDelayMs));
-  await scanOnce(false);
+  await runScan(false);
   console.info('[OEE] varredura silenciosa: leitura restaurada para a mensagem que estava aberta.');
 }
 
@@ -239,7 +240,9 @@ async function openRows(rows: HTMLElement[], status: StatusData, summary: { open
     summary.opened += 1;
     await new Promise((resolve) => setTimeout(resolve, status.autoOpenDelayMs));
     // Somente o painel de leitura: linhas carregariam o corpo da mensagem anterior.
-    await scanOnce(false);
+    // runScan (e não scanOnce): a supressão de mutações cobre a janela do
+    // openRow — este scan é DELIBERADO (extração da mensagem recém-aberta).
+    await runScan(false);
     // Marcado APÓS a extração (ETAPA 5): extração falha não marca a linha.
     row.dataset.oeeDone = CONTENT_BUILD;
     const after = adapter.diagnose(document, window.location.href);

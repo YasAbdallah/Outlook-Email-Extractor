@@ -1,3 +1,4 @@
+import { canEnqueue, ArrivalState } from '@/content/arrival-state';
 import { ArrivalQueue } from '@/content/arrival-queue';
 import { waitForBody } from '@/content/body-wait';
 import { diffArrivals, isLegacyBaseline, reopenAllowed, resolveArrivalIdentity } from '@/content/arrival-diff';
@@ -125,7 +126,13 @@ let arrivalQueueStatus: StatusData | null = null;
 function recordArrivalState(
   identityKey: string,
   folderKey: string,
-  state: 'queued' | 'processing' | 'completed' | 'failed' | 'ignored',
+  state:
+    | 'queued'
+    | 'processing'
+    | 'completed'
+    | 'failed'
+    | 'ignored'
+    | 'retry_pending',
   extra: { attempts?: number; errorMessage?: string } = {},
 ): void {
   void send({
@@ -160,6 +167,12 @@ async function processArrivalTask(task: ArrivalTask): Promise<void> {
       console.warn(
         `[OEE] extração falhou · corpo não disponível · id: ${task.id} · tentativas: ${wait.attempts}`,
       );
+      // NÃO marca baseline/aliases NEM roda scan: o painel pode exibir o
+      // corpo da mensagem ANTERIOR — extrair agora gravaria dado errado.
+      // A identidade continua fora do baseline: o próximo scan re-detecta
+      // (respeitando o teto de tentativas — canEnqueue).
+      recordArrivalState(task.id, folderKey, 'retry_pending', { attempts });
+      return;
     }
     // Detalhe apenas: o corpo chega e é mesclado no registro existente.
     await runScan(false);
@@ -265,6 +278,15 @@ async function runDetectArrivals(status: StatusData): Promise<void> {
     if (!reopenAllowed(lastOpenedAtByIdentity.get(arrival.id), Date.now())) {
       console.info(`[OEE] chegada ignorada · cooldown de reabertura · id: ${arrival.id}`);
       ignoradas += 1;
+      continue;
+    }
+    // Teto de tentativas (ETAPA 0): identidade "venenosa" (corpo nunca
+    // carrega) é IGNORADA após ARRIVAL_MAX_ATTEMPTS — sem loop infinito.
+    const attempts = arrivalAttempts.get(arrival.id) ?? 0;
+    if (!canEnqueue(ArrivalState.RETRY_PENDING, attempts)) {
+      console.info(`[OEE] chegada ignorada · teto de tentativas (${attempts}) · id: ${arrival.id}`);
+      ignoradas += 1;
+      recordArrivalState(arrival.id, status.folderKey || 'desconhecida', 'ignored', { attempts });
       continue;
     }
     // Baseline marcado APÓS o processamento: a identidade sai do baseline

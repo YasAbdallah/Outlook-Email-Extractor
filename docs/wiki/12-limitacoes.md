@@ -52,3 +52,14 @@ especificação.
 Modelo de IA, runtime, seletores definitivos, biblioteca de i18n, limites de
 armazenamento e eventual suporte a Graph continuam em aberto na especificação.
 Não foram tratados como decisões tomadas.
+
+## Integração com o banco (Controle FUST)
+
+- A **API do banco** é local/LAN com **token simples** e rate-limit em
+  memória — expô-la na internet exige TLS, rate-limit robusto e rotação de
+  token (a extensão fala só com o seu endereço configurado);
+- **Escola/UF/município** dos chamados valem do **cadastro oficial** da tabela
+  `inep` (carga do CSV de escolas) — o e-mail não precisa trazê-los;
+- E-mails **ENCERRADO/CANCELAMENTO** atualizam o chamado existente para
+  status **NORMALIZADO** (sem Motivo, só o status — a falha original é
+  preservada).
