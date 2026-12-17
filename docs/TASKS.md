@@ -315,3 +315,16 @@ prontos, mas a validaÃƒÂ§ÃƒÂ£o em produÃƒÂ§ÃƒÂ£o permanece pendente --- veja
   true no pool mysql2 (conexao interna do compose, sem trafego externo);
 - Verificado no container real: GET /chamados -> 200 com token; 401 sem.
 
+
+## Componentizacao do painel (clean code) — 2026-12-17
+
+- pages.tsx (1.565 linhas, 8 paginas inteiras) dividido em src/dashboard/pages/:
+  DashboardPage (225) · EmailsPage (365, com EmailDetail/FieldEditor/Meta) ·
+  RulesPage (175) · ProfilesPage (116) · AuditPage (35) · ExportPage (265) ·
+  SettingsPage (224, com GraphSettings) · shared.tsx (155: titulos, cores,
+  SettingSwitch, formatDate, statusOptions, PatternTester, SweepButton).
+- pages.tsx virou roteador (8 linhas): re-exporta as paginas — App.tsx intacto.
+- Extracao verbatim via script (mesmo comportamento); imports reconstruidos
+  apenas com os identificadores usados por arquivo.
+- Verificacao: typecheck/lint limpos, 300 testes + 4 E2E verdes.
+
