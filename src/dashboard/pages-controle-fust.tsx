@@ -19,6 +19,8 @@ import { statusControleLabelKeys, statusControleTone } from './controle-fust/con
 import { ControleFustModal } from './controle-fust/controle-modal';
 import { useControleFustStore } from './controle-fust/use-controle';
 import { listarChamadosDoBanco, type ChamadoBanco } from '@/services/bd-api';
+import { BancoChamadosView } from './pages/controle-fust/BancoChamadosView';
+import { formatDate } from './pages/shared';
 
 /**
  * Aba Controle FUST (Spec §5, §10, §12):
@@ -34,12 +36,6 @@ import { listarChamadosDoBanco, type ChamadoBanco } from '@/services/bd-api';
 const repositorioControles = new ControleFustRepository();
 
 const statusOptions = Object.keys(statusControleLabelKeys);
-
-function formatDate(value: string | null): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('pt-BR');
-}
 
 function mensagemErro(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 500) : 'Erro desconhecido';
@@ -161,59 +157,8 @@ export function ControleFustPage() {
   const comFiltros = search || status !== 'all' || dateFrom || dateTo;
 
   if (apiConfigurada) {
-    return (
-      <div className="space-y-4">
-        {erroBanco ? (
-          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-600 dark:text-rose-300">
-            {t('bdApiFalha')}: {erroBanco}
-          </div>
-        ) : null}
-        <Card className="overflow-hidden">
-          <div className="border-b p-3 text-sm">
-            <span className="font-medium">{t('bdTitulo')}</span>
-            <span className="ml-2 text-xs text-muted-foreground">
-              {chamadosBanco ? `${t('bdRegistros')}: ${chamadosBanco.length}` : t('loading')}
-            </span>
-          </div>
-          <div className="scroll-thin overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-secondary text-xs uppercase tracking-wider text-muted-foreground">
-                <tr>
-                  <th className="p-3">{t('colTitulo')}</th>
-                  <th className="p-3">INEP</th>
-                  <th className="p-3">{t('colEscola')}</th>
-                  <th className="p-3">{t('colRecebido')}</th>
-                  <th className="p-3">{t('statusControle')}</th>
-                  <th className="p-3">{t('colFalha')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(chamadosBanco ?? []).map((chamado) => (
-                  <tr key={chamado.numeroChamadoVivo} className="border-t align-top">
-                    <td className="whitespace-nowrap p-3">{chamado.numeroChamadoVivo}</td>
-                    <td className="p-3">{chamado.inep ?? '—'}</td>
-                    <td className="p-3">{chamado.nomeEscola ?? '—'}</td>
-                    <td className="whitespace-nowrap p-3">
-                      {chamado.dataVivo ? chamado.dataVivo.slice(0, 10) : '—'}
-                    </td>
-                    <td className="p-3">{chamado.statusCodigo}</td>
-                    <td className="max-w-xs truncate p-3" title={chamado.descricaoProblema ?? ''}>
-                      {chamado.descricaoProblema ?? '—'}
-                    </td>
-                  </tr>
-                ))}
-                {chamadosBanco && chamadosBanco.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="p-4 text-sm text-muted-foreground">{t('bdVazio')}</td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-        <p className="text-xs text-muted-foreground">{t('bdRodape')}</p>
-      </div>
-    );
+    // Tabela do banco extraída — a página só busca (GET /chamados) e repassa o estado.
+    return <BancoChamadosView chamados={chamadosBanco} erro={erroBanco} />;
   }
 
   return (

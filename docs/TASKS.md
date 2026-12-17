@@ -340,3 +340,20 @@ prontos, mas a validaÃ§Ã£o em produÃ§Ã£o permanece pendente --- veja
   pages/exportacao/MysqlEmailsCard.tsx (le o store sozinho, mensagem local).
 - Verificacao: 300 testes + 4 E2E verdes; typecheck/lint limpos.
 
+
+## Componentizacao da UI do Controle FUST - 2026-12-17
+
+- pages-controle-fust.tsx (338 -> 283): tabela do banco extraida para
+  pages/controle-fust/BancoChamadosView.tsx (73; recebe chamados/erro via
+  props, a busca GET /chamados fica na pagina orquestradora); formatDate
+  deduplicada com pages/shared.tsx (zero mudanca de comportamento).
+- controle-modal.tsx (270 -> 77): secoes extraidas para controle-fust/
+  ChamadoForm.tsx (172: identificacao + status do controle + acoes
+  criar/associar do chamado) e ChamadoResumo.tsx (62: resumo somente leitura
+  do chamado vinculado + historico); ReadOnly compartilhado em
+  controle-ui.tsx (16). Estado segue no store use-controle.ts.
+- Movimentos verbatim; imports minimos por arquivo, props tipadas, sem any,
+  sem logica de negocio na UI (regras permanecem em campos.ts/use-cases).
+- Verificacao: typecheck/lint limpos (1 warning pre-existente), 300 testes +
+  4 E2E verdes; detect-changes sem sobreposicao de simbolos indexados
+  (risco nao HIGH/CRITICAL).
