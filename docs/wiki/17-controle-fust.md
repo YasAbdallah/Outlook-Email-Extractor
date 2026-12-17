@@ -206,12 +206,16 @@ Os títulos seguem a mesma norma da aba E-mails: perfil `chamados…` →
 Para detalhes de implementação (arquivos, use-cases, decisões e pendências completas),
 veja `docs/controle-fust.md` no repositório. Componentes principais:
 
-- `src/dashboard/pages-controle-fust.tsx` — a aba (lista + filtros + paginação; com API configurada, exibe os dados do banco);
-- `src/dashboard/controle-fust/controle-modal.tsx` — o modal em seções;
+- `src/dashboard/pages-controle-fust.tsx` — a aba orquestradora (com API configurada, exibe a visão do banco; sem, a lista local);
+- `src/dashboard/pages/controle-fust/BancoChamadosView.tsx` — a tabela dos chamados do MySQL;
+- `src/dashboard/controle-fust/controle-modal.tsx` — composição do modal (carregando/erro + form + resumo);
+- `src/dashboard/controle-fust/ChamadoForm.tsx` / `ChamadoResumo.tsx` / `controle-ui.tsx` — seções do modal;
 - `src/dashboard/controle-fust/use-controle.ts` — estado do modal (idempotência, dirty-state, guard de corrida; salvar grava no banco via POST);
 - `src/controle-fust/types.ts` — domínio de status e registros;
 - `src/controle-fust/repository-*.ts` / `use-cases.ts` — persistência e regras;
 - `src/services/bd-api.ts` — cliente da API do banco (resposta validada com Zod);
 - `api/server.mjs` + `docker-compose.yml` — a API HTTP e os serviços Docker (db + api);
 - `src/export/mysql.ts` — geração dos scripts SQL (chamados e e-mails);
+- `src/content/outlook-content.ts` — orquestrador do engine (scan + listener + bootstrap);
+- `src/content/instancia.ts` / `runtime.ts` / `chegadas.ts` / `varredura.ts` — módulos do engine (instância, plumbing, chegadas com baseline/cooldowns, varredura);
 - `src/persistence/migrations/index.ts` — migration v3 (`createV3`).

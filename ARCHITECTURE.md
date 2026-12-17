@@ -92,7 +92,14 @@ flowchart LR
   REPO --> GRAPH
 ```
 
-## Notas de coesão
+### Notas de coesão
+
+- **Estrutura de páginas (2026-12-17)**: o antigo monolito `dashboard/pages.tsx`
+  (1.565 linhas) virou `dashboard/pages/` — um arquivo por página + `shared.tsx`
+  (helpers) — com o `pages.tsx` reduzido a roteador; o engine de conteúdo foi
+  modularizado em `content/` (`instancia`, `runtime`, `chegadas`, `varredura`).
+
+### Notas de coesão (grafo)
 
 - **Alta coesão** (>88%): Repositories, Scripts, Ui, Content — responsabilidades bem delimitadas.
 - **Pontos de atenção**: `Use-cases` (61%) e `Status` (62%) têm a menor coesão do grafo — candidatos naturais a refatoração futura.
