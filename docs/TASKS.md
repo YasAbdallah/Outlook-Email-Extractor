@@ -403,3 +403,20 @@ prontos, mas a validaÃ§Ã£o em produÃ§Ã£o permanece pendente --- veja
   chamados/historicos (3 eventos) e a reimportacao manteve 2 chamados, 3
   historicos e status NORMALIZADO; detect-changes risco critical (mysql.ts
   alimenta todos os fluxos de exportacao; rede de seguranca completa).
+
+## Export SQL: cadastro INEP pendente (erro id_inep cannot be null) — 2026-12-17
+
+- Causa real: o `escolas.csv` oficial cobre apenas 17 UFs; no export de
+  173 chamados, 100 INEPs (ES/RJ/SP/PR/SC/RS/CO) nao existiam em `inep` e os
+  e-mails nao traziam escola/UF/municipio -> o subselect do INSERT de
+  chamados retornava NULL e o import abortava em `Column 'id_inep' cannot be
+  null` (linha 32).
+- Correcao em `src/export/mysql.ts`: bloco 1b de cadastro PENDENTE via
+  INSERT IGNORE para INEPs sem cadastro completo no e-mail, com UF derivada do
+  prefixo IBGE do INEP (mapa validado contra a tabela oficial: prefixo -> UF
+  unica) e textos explicitos de pendencia; se o INEP ja existir no cadastro
+  oficial, a linha oficial e preservada (nunca sobrescreve).
+- Verificacao: 31 testes no arquivo (total da suite + E2E); import real em
+  banco descartavel no MySQL do Docker: INEP oficial preservado, INEP ausente
+  virou cadastro pendente (33145865 -> RJ), 3 chamados + 3 historicos
+  gravados, reimport idempotente.

@@ -33,6 +33,11 @@ import { buildEmailTitle, profileNamesForEmail } from './index';
  * - inep via INSERT IGNORE: se o INEP já existe no cadastro oficial (tabela
  *   carregada do CSV de escolas), a linha é PULADA — sem conflito, sem
  *   duplicidade e sem alterar dados oficiais;
+ * - INEP sem escola/UF/município no e-mail e fora do cadastro oficial
+ *   carregado (o CSV cobre 17 UFs) recebe linha PENDENTE via INSERT IGNORE
+ *   (nunca sobrescreve o oficial; UF derivada do prefixo IBGE do INEP) para
+ *   o subselect da FK id_inep nunca retornar NULL; sem isso o import morre
+ *   em `Column 'id_inep' cannot be null`;
  * - chamados: UMA instrução por chamado — INEP fora do cadastro oficial
  *   derruba só a instrução daquele chamado no import, não o script todo;
  *   ON DUPLICATE KEY UPDATE NÃO sobrescreve status_codigo (o status é manual;
@@ -108,6 +113,27 @@ export function inepCompleto(chamado: ChamadoFustRecord): boolean {
       municipio.length <= 150,
   );
 }
+
+/** UF derivada do prefixo IBGE do código INEP (2 primeiros dígitos).
+ * Validado contra o cadastro oficial carregado: cada prefixo tem UF única. */
+const UF_POR_PREFIXO_INEP: Readonly<Record<string, string>> = {
+  '11': 'RO', '12': 'AC', '13': 'AM', '14': 'RR', '15': 'PA', '16': 'AP', '17': 'TO',
+  '21': 'MA', '22': 'PI', '23': 'CE', '24': 'RN', '25': 'PB', '26': 'PE', '27': 'AL',
+  '28': 'SE', '29': 'BA',
+  '31': 'MG', '32': 'ES', '33': 'RJ', '35': 'SP',
+  '41': 'PR', '42': 'SC', '43': 'RS',
+  '50': 'MS', '51': 'MT', '52': 'GO', '53': 'DF',
+};
+
+/** UF pelo prefixo do INEP; prefixo desconhecido → null. */
+export function ufDoInep(inep: string): string | null {
+  return UF_POR_PREFIXO_INEP[inep.trim().slice(0, 2)] ?? null;
+}
+
+/** Textos explícitos de cadastro pendente (o e-mail não trouxe escola/
+ * município e o INEP não está no cadastro oficial carregado). */
+export const PLACEHOLDER_ESCOLA = 'ESCOLA NÃO INFORMADA (CADASTRO PENDENTE)';
+export const PLACEHOLDER_MUNICIPIO = 'MUNICÍPIO NÃO INFORMADO';
 
 /** Domínio oficial de status do schema (seed de 02_schema_projeto_fust.sql). */
 const STATUS_CHAMADO_SEED: ReadonlyArray<readonly [string, string]> = [
@@ -191,17 +217,54 @@ export function chamadosToMysqlDump(
     ].join(', ') + ')';
   });
 
+  // Escolas cujos e-mails NÃO trazem cadastro completo: o INEP pode não
+  // existir no cadastro oficial carregado (o CSV cobre 17 UFs; há INEPs de
+  // outras UFs). Sem a linha em `inep`, o subselect do chamado retorna NULL
+  // e o import morre em "Column 'id_inep' cannot be null". Fallback: linha
+  // PENDENTE com INSERT IGNORE (se o oficial já existir, é preservado —
+  // nunca sobrescreve) e UF derivada do prefixo IBGE do INEP.
+  const pendentes = new Map<string, string>();
+  for (const chamado of validos) {
+    const inep = chamado.inep!.trim();
+    if (escolas.has(inep) || pendentes.has(inep)) continue;
+    pendentes.set(inep, ufNormalizada(chamado.uf) ?? ufDoInep(inep) ?? 'ND');
+  }
+  const linhasInepPendente = [...pendentes].map(([inep, uf]) => {
+    return [
+      `(${sqlLiteral(inep)}`,
+      sqlLiteral(PLACEHOLDER_ESCOLA),
+      sqlLiteral(uf),
+      sqlLiteral(PLACEHOLDER_MUNICIPIO),
+      `''`,
+    ].join(', ') + ')';
+  });
+
   const blocoInep =
-    linhasInep.length === 0
+    validos.length === 0
       ? '-- (nenhum cadastro INEP completo entre os chamados exportados)'
       : [
-          '-- 1) Cadastro das escolas (obrigatório antes dos chamados — FK id_inep).',
-          '-- INSERT IGNORE: se o INEP JÁ EXISTE no cadastro oficial da tabela,',
-          '-- a linha é PULADA — sem conflito, sem duplicidade e SEM alterar os',
-          '-- dados oficiais (tabela carregada a partir do CSV de escolas).',
-          'INSERT IGNORE INTO inep (inep, nome_escola, uf, municipio, endereco) VALUES',
-          linhasInep.map((linha) => `  ${linha}`).join(',\n'),
-          ';',
+          ...(linhasInep.length > 0
+            ? [
+                '-- 1) Cadastro das escolas (obrigatório antes dos chamados — FK id_inep).',
+                '-- INSERT IGNORE: se o INEP JÁ EXISTE no cadastro oficial da tabela,',
+                '-- a linha é PULADA — sem conflito, sem duplicidade e SEM alterar os',
+                '-- dados oficiais (tabela carregada a partir do CSV de escolas).',
+                'INSERT IGNORE INTO inep (inep, nome_escola, uf, municipio, endereco) VALUES',
+                linhasInep.map((linha) => `  ${linha}`).join(',\n'),
+                ';',
+              ]
+            : []),
+          ...(linhasInepPendente.length > 0
+            ? [
+                '-- 1b) Cadastro PENDENTE das escolas sem nome/UF/município no e-mail',
+                '-- (INEP fora do cadastro oficial carregado): INSERT IGNORE — se o INEP',
+                '-- já existir no cadastro oficial, a linha oficial é preservada.',
+                '-- UF derivada do prefixo IBGE do INEP; complemente no banco depois.',
+                'INSERT IGNORE INTO inep (inep, nome_escola, uf, municipio, endereco) VALUES',
+                linhasInepPendente.map((linha) => `  ${linha}`).join(',\n'),
+                ';',
+              ]
+            : []),
           '',
         ].join('\n');
 

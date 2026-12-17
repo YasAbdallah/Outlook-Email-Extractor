@@ -189,7 +189,13 @@ fica registrado e a aba refletirá o banco na próxima carga.
   status com `INSERT IGNORE` (a tabela vem vazia nos dumps — sem ele as FK de
   `status_codigo`/`status_novo` falham), `INSERT IGNORE INTO inep` (INEP
   existente **nunca é alterado**; sem conflito com o cadastro oficial das
-  100.000 escolas) e **uma instrução por chamado** em `INSERT INTO chamados`
+  100.000 escolas). Se o e-mail não traz escola/UF/município e o INEP **não
+  está no cadastro oficial** (o CSV cobre só 17 UFs), entra uma linha
+  **PENDENTE** (`ESCOLA NÃO INFORMADA (CADASTRO PENDENTE)`, UF derivada do
+  prefixo IBGE do INEP — p.ex. `33` → `RJ`) via `INSERT IGNORE`: o cadastro
+  oficial, se existir, é preservado; se não, o chamado importa sem o erro
+  `Column 'id_inep' cannot be null`. E **uma instrução por chamado** em
+  `INSERT INTO chamados`
   (INEP fora do cadastro derruba só aquela instrução no import). Import
   **idempotente**: reimportar não duplica, **não sobrescreve `status_codigo`**
   (status é manual; chamado NORMALIZADO não regride) e preserva a

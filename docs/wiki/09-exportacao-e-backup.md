@@ -84,8 +84,11 @@ Ambos geram script **idempotente** (reimportar não duplica), fiel ao schema
 real (`docs/formulario_controle/estrutura_bd_projeto_fust/`) e na ordem das
 FK: **`status_chamado`** (seed do domínio oficial via `INSERT IGNORE`, pois a
 tabela vem vazia nos dumps), **`inep`** (`INSERT IGNORE` — cadastro oficial
-nunca é alterado) e **`chamados`** (uma instrução por chamado; reimportar não
-sobrescreve o `status_codigo` manual nem apaga a descrição existente). O
+nunca é alterado; quando o e-mail não traz escola/UF/município e o INEP está
+fora do CSV oficial — que cobre 17 UFs —, entra uma linha **PENDENTE** com a
+UF derivada do prefixo IBGE do código INEP, para a FK nunca ficar NULL) e
+**`chamados`** (uma instrução por chamado; reimportar não sobrescreve o
+`status_codigo` manual nem apaga a descrição existente). O
 **`historico_status_chamado`** recebe o 1º evento só na criação do chamado e,
 nos e-mails ENCERRADO, a transição para `NORMALIZADO` antes do `UPDATE`.
 Nenhum dado sai da sua máquina: o arquivo `.sql` é importado manualmente

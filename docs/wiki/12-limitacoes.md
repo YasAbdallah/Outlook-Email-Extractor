@@ -63,6 +63,10 @@ Não foram tratados como decisões tomadas.
 - E-mails **ENCERRADO/CANCELAMENTO** atualizam o chamado existente para
   status **NORMALIZADO** (sem Motivo, só o status — a falha original é
   preservada) e registram a transição no `historico_status_chamado`;
+- O cadastro oficial carregado do `escolas.csv` cobre **17 UFs** (Norte,
+  Nordeste e MG); INEPs de outras UFs, quando o e-mail não traz escola/UF/
+  município, entram no export como **cadastro pendente** (UF derivada do
+  prefixo IBGE do INEP, para completar depois);
 - O export SQL só considera chamados com **INC** e **INEP de exatamente 8
   dígitos** (`char(8)`) e exige que o `status_codigo` exista em
   `status_chamado` — o script já inclui o seed do domínio oficial.

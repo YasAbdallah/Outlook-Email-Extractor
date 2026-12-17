@@ -142,14 +142,18 @@ describe('chamadosToMysqlDump (schema projeto_fust)', () => {
     expect(dump.sql).toContain('-- [OEE] 2 e-mail(s) ignorado(s)');
   });
 
-  it('UF inválida (char(2) + CHECK): chamado exportado, escola fora do INSERT de inep', () => {
+  it('UF inválida (char(2) + CHECK): chamado exportado via cadastro pendente, escola real fora do inep', () => {
     const dump = chamadosToMysqlDump([makeChamado({ uf: 'DF ' })]);
     // "DF " normaliza para "DF" e entra no cadastro:
     expect(dump.sql).toContain("('24296317', 'CMEI JOANITA ARRUDA CAMARA', 'DF', 'Brasília', '')");
     const invalida = chamadosToMysqlDump([makeChamado({ uf: 'Distrito Federal' })]);
     expect(invalida.exportados).toBe(1);
-    expect(invalida.sql).not.toContain('INSERT IGNORE INTO inep (inep');
-    // FK id_inep continua via cadastro oficial:
+    // Escola real NÃO entra (UF inválida); entra cadastro pendente com UF do prefixo:
+    expect(invalida.sql).not.toContain("'CMEI JOANITA ARRUDA CAMARA'");
+    expect(invalida.sql).toContain(
+      "('24296317', 'ESCOLA NÃO INFORMADA (CADASTRO PENDENTE)', 'RN', 'MUNICÍPIO NÃO INFORMADO', '')",
+    );
+    // FK id_inep continua via subselect (cadastro oficial ou pendente do bloco 1b):
     expect(invalida.sql).toContain("(SELECT id FROM inep WHERE inep = '24296317')");
   });
 
@@ -167,18 +171,43 @@ describe('chamadosToMysqlDump (schema projeto_fust)', () => {
     expect(dump.sql).toContain("'INC10723129', NULL, 'PENDENTE AGENDAMENTO', NULL)");
   });
 
-  it('chamado SEM escola/uf/município é EXPORTADO (cadastro oficial responde pela escola)', () => {
+  it('chamado SEM escola/uf/município é EXPORTADO com cadastro PENDENTE (FK nunca é NULL)', () => {
     const dump = chamadosToMysqlDump([
       makeChamado({ escola: null, uf: null, municipio: null }),
     ]);
     expect(dump.exportados).toBe(1);
     expect(dump.ignorados).toBe(0);
-    // Sem cadastro completo, a escola NÃO entra no INSERT IGNORE de inep:
+    // Sem cadastro completo, a escola real NÃO entra; entra linha PENDENTE:
     expect(dump.sql).not.toContain("'CMEI JOANITA ARRUDA CAMARA'");
-    // …mas o chamado tem a própria instrução (a FK pega o id do cadastro oficial):
+    expect(dump.sql).toContain(
+      "('24296317', 'ESCOLA NÃO INFORMADA (CADASTRO PENDENTE)', 'RN', 'MUNICÍPIO NÃO INFORMADO', '')",
+    );
+    // …e o chamado tem a própria instrução (a FK pega o id do cadastro/placeholder):
     expect(dump.sql).toContain(
       "VALUES ((SELECT id FROM inep WHERE inep = '24296317'), 'INC10723129'",
     );
+  });
+
+  it('cadastro pendente: deduplicado por INEP, UF do e-mail tem prioridade, prefixo desconhecido → ND', () => {
+    const dump = chamadosToMysqlDump([
+      makeChamado({ id: 'p1', numeroChamadoVivo: 'INC10001', escola: null, uf: 'SP', municipio: null }),
+      makeChamado({ id: 'p2', numeroChamadoVivo: 'INC10002', escola: null, uf: null, municipio: null }),
+      makeChamado({ id: 'p3', numeroChamadoVivo: 'INC10003', inep: '99000000', escola: null, uf: null, municipio: null }),
+    ]);
+    expect(dump.exportados).toBe(3);
+    // 1 linha pendente para o INEP 24296317 (UF do e-mail "SP") + 1 para o prefixo desconhecido:
+    expect(dump.sql.match(/'ESCOLA NÃO INFORMADA \(CADASTRO PENDENTE\)'/g)?.length).toBe(2);
+    expect(dump.sql).toContain("('24296317', 'ESCOLA NÃO INFORMADA (CADASTRO PENDENTE)', 'SP', 'MUNICÍPIO NÃO INFORMADO', '')");
+    expect(dump.sql).toContain("('99000000', 'ESCOLA NÃO INFORMADA (CADASTRO PENDENTE)', 'ND', 'MUNICÍPIO NÃO INFORMADO', '')");
+  });
+
+  it('cadastro completo do e-mail não gera linha pendente para o mesmo INEP', () => {
+    const dump = chamadosToMysqlDump([
+      makeChamado({ id: 'c1', numeroChamadoVivo: 'INC20001' }),
+      makeChamado({ id: 'c2', numeroChamadoVivo: 'INC20002', escola: null, uf: null, municipio: null }),
+    ]);
+    expect(dump.sql).not.toContain('ESCOLA NÃO INFORMADA');
+    expect(dump.sql).toContain("('24296317', 'CMEI JOANITA ARRUDA CAMARA', 'DF', 'Brasília', '')");
   });
 
   it('e-mail sem INC ou sem INEP → ignorado e contado (nunca INSERT inválido)', () => {
