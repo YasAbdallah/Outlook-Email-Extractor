@@ -6,6 +6,9 @@
  * padrão das credenciais do banco). SQL sempre PARAMETRIZADO (mysql2
  * placeholders) — nunca concatenação de entrada.
  *
+ * Segurança: comparação de token em TEMPO CONSTANTE (SHA-256 dos dois lados
+ * + timingSafeEqual) e rate-limit em memória (sem dependências).
+ *
  * Rotas:
  * - GET  /health    (sem auth) — liveness para o compose/monitoring;
  * - GET  /chamados  — lista os chamados com o cadastro INEP (JOIN);
@@ -15,6 +18,7 @@
  * Validação: entrada validada manualmente (tipos/comprimentos) + domínio
  * de status lido da PRÓPRIA tabela `status_chamado` (fonte única).
  */
+import { createHash, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import mysql from 'mysql2/promise';
 
@@ -24,7 +28,7 @@ if (!Number.isFinite(PORT)) {
   process.exit(1);
 }
 const TOKEN = process.env.API_TOKEN ?? '';
-const TOKEN_HASH = crypto.createHash('sha256').update(TOKEN).digest();
+const TOKEN_HASH = createHash('sha256').update(TOKEN).digest();
 const MYSQL_HOST = process.env.MYSQL_HOST ?? 'db';
 const MYSQL_USER = process.env.MYSQL_USER ?? 'projeto_fust';
 const MYSQL_PASSWORD = process.env.MYSQL_PASSWORD ?? '';
@@ -51,8 +55,28 @@ const pool = mysql.createPool({
 const app = express();
 app.use(express.json({ limit: '1mb' }));
 
+// Rate-limit em memória (sem dependências): GET 60/min, escrita 10/min por IP.
+const janelas = new Map();
+function limitar(maxPorMinuto) {
+  return (req, res, next) => {
+    const chave = req.ip ?? 'desconhecido';
+    const agora = Date.now();
+    const naMinuto = (janelas.get(chave) ?? []).filter((t) => agora - t < 60_000);
+    if (naMinuto.length >= maxPorMinuto) {
+      return res.status(429).json({ error: 'Muitas requisições — tente novamente em instantes.' });
+    }
+    naMinuto.push(agora);
+    janelas.set(chave, naMinuto);
+    next();
+  };
+}
+
 function autenticado(req) {
-  return Boolean(TOKEN) && req.get('x-api-token') === TOKEN;
+  if (!TOKEN) return false;
+  const informado = req.get('x-api-token') ?? '';
+  // Comparação em TEMPO CONSTANTE (hash dos dois lados) — sem timing attack.
+  const hashInformado = createHash('sha256').update(informado).digest();
+  return timingSafeEqual(hashInformado, TOKEN_HASH);
 }
 
 function texto(valor, max = 2_000_000) {
@@ -64,9 +88,8 @@ function texto(valor, max = 2_000_000) {
 
 /** Status válido = os códigos DA TABELA status_chamado (fonte única). */
 async function statusValido(codigo) {
-  const [linhas] = await pool.query('SELECT codigo FROM status_chamado');
-  const codigos = new Set(linhas.map((linha) => linha.codigo));
-  return codigos.has(codigo) ? codigo : null;
+  const [linhas] = await pool.query('SELECT codigo FROM status_chamado WHERE codigo = ?', [codigo]);
+  return linhas.length > 0 ? codigo : null;
 }
 
 app.get('/health', (_req, res) => {
@@ -110,7 +133,7 @@ app.post('/chamados', limitar(10), async (req, res) => {
   const escola = texto(corpo.escola, 255);
   const uf = texto(corpo.uf, 2);
   const municipio = texto(corpo.municipio, 150);
-  const dataVivo = texto(corpo.dataVivo, 10);
+  const dataVivo = texto(corpo.dataVivo, 10); // yyyy-mm-dd
   if (dataVivo !== null && !/^\d{4}-\d{2}-\d{2}$/.test(dataVivo)) {
     return res.status(400).json({ error: 'dataVivo deve ser yyyy-mm-dd.' });
   }
@@ -147,7 +170,8 @@ app.post('/chamados', limitar(10), async (req, res) => {
   } catch (error) {
     console.error('[api] POST /chamados:', error.message);
     // INEP fora do cadastro (FK) ou dados inválidos: recusa só ESTA gravação.
-    return res.status(409).json({ error: `Gravação recusada: ${error.message}` });
+    // Detalhe interno NO LOG — ao cliente, mensagem genérica (sem info leak).
+    return res.status(409).json({ error: 'Gravação recusada — verifique o cadastro INEP da escola.' });
   }
 });
 
