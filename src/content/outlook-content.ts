@@ -92,7 +92,7 @@ async function scan(includeRows: boolean): Promise<void> {
     } else if (scope.historyMode === 'futureOnly') {
       await detectArrivals({ ...status, folderKey: baselineFolder });
     } else {
-      await ensureBaseline(baselineFolder);
+      // ensureBaseline já foi feito acima para esta pasta (idempotente).
       await detectArrivals({ ...status, folderKey: baselineFolder });
     }
     // Motor de varredura automática: toda pasta coberta por regras é varrida
