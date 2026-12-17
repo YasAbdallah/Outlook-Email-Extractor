@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react';
 import { ControleFustRepository } from '@/controle-fust/repository-controle';
+import { usePagination } from '@/dashboard/hooks/use-pagination';
 import type { ControleFustRecord } from '@/controle-fust/types';
 import {
   Badge,
@@ -144,12 +145,8 @@ export function ControleFustPage() {
   );
 
   // Paginação client-side do array em memória (padrão da EmailsPage).
-  const [pageIndex, setPageIndex] = useState(0);
-  const [pageSize, setPageSize] = useState(25);
-  useEffect(() => setPageIndex(0), [search, status, dateFrom, dateTo, sortKey, sortDir]);
-  const pageCount = Math.max(1, Math.ceil(filtrados.length / pageSize));
-  const currentPage = Math.min(pageIndex, pageCount - 1);
-  const pageItems = filtrados.slice(currentPage * pageSize, currentPage * pageSize + pageSize);
+  const { setPageIndex, pageSize, changePageSize, pageCount, currentPage, pageItems } =
+    usePagination(filtrados.length, [search, status, dateFrom, dateTo, sortKey, sortDir]);
 
   const selecionar = (email: EmailRecord): void => {
     void abrir(email);
@@ -275,7 +272,7 @@ export function ControleFustPage() {
                 </tr>
               </thead>
               <tbody>
-                {pageItems.map((email) => {
+                {pageItems(filtrados).map((email) => {
                   const controle = controlesPorEmail.get(email.id);
                   return (
                     <tr
@@ -312,7 +309,7 @@ export function ControleFustPage() {
             <Select
               className="w-auto"
               value={String(pageSize)}
-              onChange={(event) => { setPageSize(Number(event.target.value)); setPageIndex(0); }}
+              onChange={(event) => changePageSize(Number(event.target.value))}
             >
               {[10, 25, 50, 100].map((size) => (
                 <option key={size} value={size}>{size}</option>

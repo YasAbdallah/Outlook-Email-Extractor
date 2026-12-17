@@ -328,3 +328,15 @@ prontos, mas a validaÃ§Ã£o em produÃ§Ã£o permanece pendente --- veja
   apenas com os identificadores usados por arquivo.
 - Verificacao: typecheck/lint limpos, 300 testes + 4 E2E verdes.
 
+
+## Clean code fase 2 � hooks e subcomponentes � 2026-12-17
+
+- Hook compartilhado use-pagination.ts (paginacao client-side padronizada):
+  usada na aba E-mails e na aba Controle FUST (reset de pagina por filtro via
+  chave estavel, sem warning de exhaustive-deps).
+- EmailsPage (365 -> 245): EmailDetail + FieldEditor + Meta extraidos para
+  pages/emails/EmailDetail.tsx.
+- ExportPage (265 -> 194): cartao 'E-mails -> MySQL' extraido para
+  pages/exportacao/MysqlEmailsCard.tsx (le o store sozinho, mensagem local).
+- Verificacao: 300 testes + 4 E2E verdes; typecheck/lint limpos.
+
