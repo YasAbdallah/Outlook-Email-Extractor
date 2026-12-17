@@ -71,13 +71,31 @@ describe('literais SQL', () => {
 });
 
 describe('chamadosToMysqlDump (schema projeto_fust)', () => {
-  it('ordem das FK: SET NAMES + inep ANTES de chamados', () => {
+  it('ordem das FK: SET NAMES + status_chamado + inep ANTES de chamados', () => {
     const dump = chamadosToMysqlDump([makeChamado()]);
+    const posStatus = dump.sql.indexOf('INSERT IGNORE INTO status_chamado');
     const posInep = dump.sql.indexOf('INSERT IGNORE INTO inep');
     const posChamados = dump.sql.indexOf('INSERT INTO chamados');
     expect(dump.sql.indexOf('SET NAMES utf8mb4')).toBeGreaterThan(-1);
-    expect(posInep).toBeGreaterThan(-1);
+    expect(dump.sql.indexOf('SET NAMES utf8mb4')).toBeLessThan(posStatus);
+    expect(posStatus).toBeGreaterThan(-1);
+    expect(posInep).toBeGreaterThan(posStatus);
     expect(posChamados).toBeGreaterThan(posInep);
+  });
+
+  it('status_chamado: seed do domínio oficial com INSERT IGNORE (FK obrigatória)', () => {
+    const dump = chamadosToMysqlDump([makeChamado()]);
+    expect(dump.sql).toContain('INSERT IGNORE INTO status_chamado (codigo, descricao) VALUES');
+    for (const codigo of [
+      'AGENDADO',
+      'CONCLUIDO',
+      'IMPRODUTIVA CLIENTE',
+      'IMPRODUTIVA EQUIPAMENTO',
+      'NORMALIZADO',
+      'PENDENTE AGENDAMENTO',
+    ]) {
+      expect(dump.sql).toContain(`('${codigo}',`);
+    }
   });
 
   it('colunas e valores fiéis ao schema (inep + chamados)', () => {
@@ -104,8 +122,35 @@ describe('chamadosToMysqlDump (schema projeto_fust)', () => {
     // O cadastro oficial da tabela inep NUNCA é alterado (sem ON DUPLICATE no inep).
     expect(dump.sql).not.toContain('nome_escola = VALUES(nome_escola)');
     expect(dump.sql).toContain(
-      'ON DUPLICATE KEY UPDATE data_vivo = VALUES(data_vivo), status_codigo = VALUES(status_codigo), descricao_problema = VALUES(descricao_problema);',
+      '  ON DUPLICATE KEY UPDATE\n    data_vivo = COALESCE(VALUES(data_vivo), data_vivo),\n    descricao_problema = COALESCE(VALUES(descricao_problema), descricao_problema);',
     );
+    // O status é MANUAL: reimportar o dump NUNCA sobrescreve status_codigo
+    // (um chamado já NORMALIZADO não regride a PENDENTE AGENDAMENTO).
+    expect(dump.sql).not.toContain('status_codigo = VALUES(status_codigo)');
+  });
+
+  it('INEP fora de 8 dígitos (char(8)) não é chamado do schema → ignorado', () => {
+    const dump = chamadosToMysqlDump([
+      makeChamado(),
+      makeChamado({ id: 'chamado-curto', numeroChamadoVivo: 'INC11111', inep: '2429631' }),
+      makeChamado({ id: 'chamado-letras', numeroChamadoVivo: 'INC22222', inep: '2429631X' }),
+    ]);
+    expect(dump.exportados).toBe(1);
+    expect(dump.ignorados).toBe(2);
+    expect(dump.sql).not.toContain("'INC11111'");
+    expect(dump.sql).not.toContain("'INC22222'");
+    expect(dump.sql).toContain('-- [OEE] 2 e-mail(s) ignorado(s)');
+  });
+
+  it('UF inválida (char(2) + CHECK): chamado exportado, escola fora do INSERT de inep', () => {
+    const dump = chamadosToMysqlDump([makeChamado({ uf: 'DF ' })]);
+    // "DF " normaliza para "DF" e entra no cadastro:
+    expect(dump.sql).toContain("('24296317', 'CMEI JOANITA ARRUDA CAMARA', 'DF', 'Brasília', '')");
+    const invalida = chamadosToMysqlDump([makeChamado({ uf: 'Distrito Federal' })]);
+    expect(invalida.exportados).toBe(1);
+    expect(invalida.sql).not.toContain('INSERT IGNORE INTO inep (inep');
+    // FK id_inep continua via cadastro oficial:
+    expect(invalida.sql).toContain("(SELECT id FROM inep WHERE inep = '24296317')");
   });
 
   it('escola deduplicada: 2 chamados da mesma escola → 1 linha de inep', () => {
@@ -148,9 +193,11 @@ describe('chamadosToMysqlDump (schema projeto_fust)', () => {
     expect(dump.sql).not.toContain("'INC3'");
   });
 
-  it('sem chamados válidos: blocos comentados, nenhum INSERT', () => {
+  it('sem chamados válidos: blocos comentados, nenhum INSERT de dados', () => {
     const dump = chamadosToMysqlDump([]);
     expect(dump.sql).not.toContain('INSERT INTO');
+    expect(dump.sql).not.toContain('INSERT IGNORE INTO inep');
+    expect(dump.sql).not.toContain('INSERT INTO historico_status_chamado');
     expect(dump.sql).toContain('nenhum cadastro INEP completo');
     expect(dump.sql).toContain('nenhum chamado para importar');
   });
@@ -205,6 +252,17 @@ describe('e-mails da aba E-mails → schema (mesmas regras de extração)', () =
     const estrutura = estruturaExportacaoMysql([semInc]);
     expect(estrutura.prontos).toBe(0);
     expect(estrutura.linhas[0]?.faltando).toContain('Nº chamado (INC)');
+  });
+
+  it('visão estruturada: INEP inválido (não 8 dígitos) fica faltando', () => {
+    const email = makeEmail({
+      subject: 'MANUTENÇÃO - SPREAD - CHAMADO INC10723129',
+      attributes: { ineP: '123' },
+      normalizedBodyText: null,
+    });
+    const estrutura = estruturaExportacaoMysql([email]);
+    expect(estrutura.linhas[0]?.faltando).toContain('INEP (8 dígitos)');
+    expect(estrutura.prontos).toBe(0);
   });
 
   it('visão estruturada: INC + INEP bastam (escola/uf/município valem do cadastro oficial)', () => {
@@ -283,6 +341,15 @@ describe('e-mails da aba E-mails → schema (mesmas regras de extração)', () =
     );
     expect(dump.sql).toContain("WHERE numero_chamado_vivo = 'INC10723129';");
     expect(dump.sql).not.toContain('INSERT INTO chamados');
+    // Histórico da transição ANTES do UPDATE (status_anterior = status atual):
+    const posHistorico = dump.sql.indexOf('INSERT INTO historico_status_chamado');
+    const posUpdate = dump.sql.indexOf('UPDATE chamados');
+    expect(posHistorico).toBeGreaterThan(-1);
+    expect(posHistorico).toBeLessThan(posUpdate);
+    expect(dump.sql).toContain(
+      "SELECT c.id, c.status_codigo, 'NORMALIZADO', 'Encerrado (Outlook Email Extractor)'",
+    );
+    expect(dump.sql).toContain("AND c.status_codigo <> 'NORMALIZADO'");
   });
 
   it('e-mail ENCERRADO sem Motivo: UPDATE muda SÓ o status (falha original preservada)', () => {
@@ -298,6 +365,40 @@ describe('e-mails da aba E-mails → schema (mesmas regras de extração)', () =
     );
   });
 
+  it('histórico de status por chamado (estrutura real: historico_status_chamado)', () => {
+    const dump = chamadosToMysqlDump([makeChamado()]);
+    expect(dump.sql).toContain(
+      'INSERT INTO historico_status_chamado (id_chamado, status_anterior, status_novo, observacao)',
+    );
+    expect(dump.sql).toContain(
+      "SELECT c.id, NULL, c.status_codigo, 'Importado da extensão (Outlook Email Extractor)'",
+    );
+    expect(dump.sql).toContain("WHERE c.numero_chamado_vivo = 'INC10723129'");
+    // Idempotência: reimportar NÃO duplica histórico (NOT EXISTS por status).
+    expect(dump.sql).toContain('AND NOT EXISTS (');
+    // FK: id_chamado vem do chamado importado (não de ID conhecido).
+    expect(dump.sql).toContain('FROM chamados c');
+    expect(dump.sql).toContain('status_anterior');
+  });
+
+  it('histórico idempotente: sem chamados válidos não há bloco de histórico', () => {
+    const dump = chamadosToMysqlDump([]);
+    expect(dump.sql).not.toContain('INSERT INTO historico_status_chamado');
+  });
+
+  it('ordem de import: status → inep → chamados → histórico 1º evento por último', () => {
+    const dump = chamadosToMysqlDump([makeChamado()]);
+    const posStatus = dump.sql.indexOf('INSERT IGNORE INTO status_chamado');
+    const posInep = dump.sql.indexOf('INSERT IGNORE INTO inep');
+    const posChamados = dump.sql.indexOf('INSERT INTO chamados');
+    const posHistorico = dump.sql.indexOf('INSERT INTO historico_status_chamado');
+    expect(posStatus).toBeGreaterThan(-1);
+    expect(posInep).toBeGreaterThan(posStatus);
+    expect(posChamados).toBeGreaterThan(posInep);
+    expect(posHistorico).toBeGreaterThan(posChamados);
+    // 1º evento por id_chamado (sem chave única): NOT EXISTS por chamado.
+    expect(dump.sql).toContain('WHERE h.id_chamado = c.id');
+  });
   it('e-mail ENCERRADO sem INC: ignorado (não há chamado a atualizar)', () => {
     const semInc = makeEmail({
       subject: 'CANCELAMENTO DE VISITA TÉCNICA sem código',

@@ -14,15 +14,20 @@ import { buildEmailTitle, profileNamesForEmail } from './index';
 
 /**
  * Exportação dos chamados do Controle FUST para o MySQL do projeto
- * (`projeto_fust` — docs/formulario_controle/02_schema_projeto_fust.sql).
+ * (`projeto_fust` — schema real em
+ * docs/formulario_controle/estrutura_bd_projeto_fust/).
  *
- * O script gerado é FIEL ao schema: somente colunas existentes, ordem de
- * inserção respeitando as FK (inep → chamados) e import IDEMPOTENTE
- * (ON DUPLICATE KEY UPDATE nas chaves únicas `uk_inep_codigo` e
- * `uk_chamados_numero_vivo`). Nenhum dado sai da máquina: o arquivo .sql é
- * importado manualmente (phpMyAdmin/Workbench/CLI) pelo responsável.
+ * O script gerado é FIEL ao schema real: somente colunas existentes, ordem de
+ * inserção respeitando TODAS as FK (status_chamado → inep → chamados →
+ * historico_status_chamado) e import IDEMPOTENTE (chaves únicas
+ * `status_chamado.codigo`, `uk_inep_codigo` e `uk_chamados_numero_vivo`).
+ * Nenhum dado sai da máquina: o arquivo .sql é importado manualmente
+ * (phpMyAdmin/Workbench/CLI) pelo responsável.
  *
  * Decisões (registradas — docs/AGENTS.md §2/§3):
+ * - status_chamado via INSERT IGNORE com o domínio oficial do schema: as FK
+ *   de chamados.status_codigo e historico_status_chamado.status_novo/
+ *   status_anterior exigem o código cadastrado (a tabela vem vazia nos dumps);
  * - `id_inep` via subselect `(SELECT id FROM inep WHERE inep = '…')`: a FK
  *   fica correta sem conhecer IDs locais;
  * - inep via INSERT IGNORE: se o INEP já existe no cadastro oficial (tabela
@@ -30,13 +35,22 @@ import { buildEmailTitle, profileNamesForEmail } from './index';
  *   duplicidade e sem alterar dados oficiais;
  * - chamados: UMA instrução por chamado — INEP fora do cadastro oficial
  *   derruba só a instrução daquele chamado no import, não o script todo;
+ *   ON DUPLICATE KEY UPDATE NÃO sobrescreve status_codigo (o status é manual;
+ *   um chamado NORMALIZADO não regride) e preserva descricao_problema quando
+ *   o novo valor é NULL;
  * - Escola/UF/município NÃO são exigidos do e-mail: valem do cadastro
- *   oficial; TODOS os e-mails concluídos com INC + INEP são exportados
- *   (decisão do responsável, 16/12/2026);
- * - E-mail sem INC ou sem INEP não é chamado do schema → ignorado e contado;
- * - ENCERRADO/CANCELAMENTO → UPDATE no chamado EXISTENTE: status NORMALIZADO
- *   e descricao_problema = Motivo do e-mail (decisão do responsável,
- *   16/12/2026); sem Motivo, só o status — a falha original é preservada.
+ *   oficial; TODOS os e-mails concluídos com INC + INEP de 8 dígitos são
+ *   exportados (decisão do responsável, 16/12/2026);
+ * - E-mail sem INC ou com INEP fora de 8 dígitos (coluna char(8)) não é
+ *   chamado do schema → ignorado e contado;
+ * - historico_status_chamado: 1º evento (status_anterior = NULL,
+ *   status_novo = status atual) apenas na CRIAÇÃO do chamado (NOT EXISTS por
+ *   id_chamado) — reimportar não duplica (a tabela não tem chave única);
+ * - ENCERRADO/CANCELAMENTO → registra a transição para NORMALIZADO no
+ *   histórico (status_anterior = status atual) antes do UPDATE no chamado
+ *   EXISTENTE: status NORMALIZADO e descricao_problema = Motivo do e-mail
+ *   (decisão do responsável, 16/12/2026); sem Motivo, só o status — a falha
+ *   original é preservada;
  * - `inep.endereco` não é capturado pela extensão → `''` (NOT NULL satisfeito;
  *   o responsável complementa no banco).
  */
@@ -58,15 +72,52 @@ export function sqlDate(iso: string | null | undefined): string {
   return /^\d{4}-\d{2}-\d{2}$/.test(data) ? `'${data}'` : 'NULL';
 }
 
-/** Cadastro INEP completo? (inep/escola/uf/município são NOT NULL no schema.) */
+/** INEP válido para a coluna char(8) do schema: EXATAMENTE 8 dígitos. */
+const INEP_VALIDO = /^\d{8}$/;
+/** UF válida para char(2) + CHECK (char_length(uf) = 2). */
+const UF_VALIDA = /^[A-Z]{2}$/;
+
+/** INEP exportável (char(8))? Fora de 8 dígitos não entra no dump. */
+export function inepValido(inep: string | null | undefined): boolean {
+  return INEP_VALIDO.test(inep?.trim() ?? '');
+}
+
+/** UF normalizada para char(2) maiúsculo; inválida → null (não entra no inep). */
+export function ufNormalizada(uf: string | null | undefined): string | null {
+  const limpo = uf?.trim().toUpperCase() ?? '';
+  return UF_VALIDA.test(limpo) ? limpo : null;
+}
+
+/** INC exportável: numero_chamado_vivo é varchar(50) NOT NULL + UNIQUE. */
+function incValido(numeroChamadoVivo: string | null | undefined): boolean {
+  const inc = numeroChamadoVivo?.trim() ?? '';
+  return inc.length > 0 && inc.length <= 50;
+}
+
+/** Cadastro INEP completo? (inep 8 dígitos / escola / uf 2 letras / município
+ * — colunas NOT NULL com limites de tamanho no schema real.) */
 export function inepCompleto(chamado: ChamadoFustRecord): boolean {
+  const escola = chamado.escola?.trim() ?? '';
+  const municipio = chamado.municipio?.trim() ?? '';
   return Boolean(
-    chamado.inep?.trim() &&
-      chamado.escola?.trim() &&
-      chamado.uf?.trim() &&
-      chamado.municipio?.trim(),
+    inepValido(chamado.inep) &&
+      escola.length > 0 &&
+      escola.length <= 255 &&
+      ufNormalizada(chamado.uf) &&
+      municipio.length > 0 &&
+      municipio.length <= 150,
   );
 }
+
+/** Domínio oficial de status do schema (seed de 02_schema_projeto_fust.sql). */
+const STATUS_CHAMADO_SEED: ReadonlyArray<readonly [string, string]> = [
+  ['AGENDADO', 'Chamado com visita agendada'],
+  ['CONCLUIDO', 'Chamado concluido'],
+  ['IMPRODUTIVA CLIENTE', 'Atendimento improdutivo por motivo relacionado ao cliente'],
+  ['IMPRODUTIVA EQUIPAMENTO', 'Atendimento improdutivo por motivo relacionado ao equipamento'],
+  ['NORMALIZADO', 'Servico ou ambiente normalizado'],
+  ['PENDENTE AGENDAMENTO', 'Aguardando agendamento'],
+];
 
 export interface MysqlDump {
   /** Script SQL completo (SET NAMES + inep + chamados + notas). */
@@ -88,8 +139,10 @@ export function chamadosToMysqlDump(
     '-- Outlook Email Extractor — Controle FUST → MySQL (projeto_fust)',
     `-- Gerado em: ${geradoEm}`,
     '-- Importe em phpMyAdmin/Workbench/CLI. Script IDEMPOTENTE:',
+    '-- status_chamado via INSERT IGNORE (domínio oficial, exigido pelas FK);',
     '-- inep via INSERT IGNORE (cadastro oficial existente NUNCA é alterado);',
-    '-- chamados via ON DUPLICATE KEY UPDATE (chave única numero_chamado_vivo).',
+    '-- chamados via ON DUPLICATE KEY UPDATE (chave única numero_chamado_vivo);',
+    '-- histórico de status só na criação do chamado (NOT EXISTS por chamado).',
     `-- Nota: inep.endereco não é capturado pela extensão → '' (complemente no banco).`,
     '',
     'SET NAMES utf8mb4;',
@@ -97,9 +150,24 @@ export function chamadosToMysqlDump(
   ].join('\n');
 
   const validos = chamados.filter(
-    (chamado) => chamado.inep?.trim() && chamado.numeroChamadoVivo.trim(),
+    (chamado) => inepValido(chamado.inep) && incValido(chamado.numeroChamadoVivo),
   );
   const ignorados = chamados.length - validos.length;
+
+  // 0) Domínio de status — FK de chamados.status_codigo e de
+  //    historico_status_chamado.status_novo/status_anterior. A tabela vem
+  //    VAZIA nos dumps do schema real: sem o seed, todo INSERT de chamado
+  //    falharia na FK. INSERT IGNORE preserva códigos já cadastrados.
+  const blocoStatus = [
+    '-- 0) Domínio de status (FK de chamados e historico_status_chamado):',
+    '-- INSERT IGNORE: códigos já cadastrados são preservados; os ausentes entram.',
+    'INSERT IGNORE INTO status_chamado (codigo, descricao) VALUES',
+    STATUS_CHAMADO_SEED.map(
+      ([codigo, descricao]) => `  (${sqlLiteral(codigo)}, ${sqlLiteral(descricao)})`,
+    ).join(',\n'),
+    ';',
+    '',
+  ].join('\n');
 
   // Cadastro das escolas — DEDUPLICADO por código INEP (uk_inep_codigo).
   // SOMENTE escolas com cadastro completo entram no INSERT IGNORE: escola/
@@ -108,15 +176,16 @@ export function chamadosToMysqlDump(
   // responsável: todos os e-mails concluídos com INC+INEP são exportados).
   const escolas = new Map<string, ChamadoFustRecord>();
   for (const chamado of validos) {
-    if (inepCompleto(chamado) && !escolas.has(chamado.inep!.trim())) {
-      escolas.set(chamado.inep!.trim(), chamado);
+    const inep = chamado.inep!.trim();
+    if (inepCompleto(chamado) && !escolas.has(inep)) {
+      escolas.set(inep, chamado);
     }
   }
   const linhasInep = [...escolas.values()].map((chamado) => {
     return [
       `(${sqlLiteral(chamado.inep!.trim())}`,
       sqlLiteral(chamado.escola!.trim()),
-      sqlLiteral(chamado.uf!.trim()),
+      sqlLiteral(ufNormalizada(chamado.uf)!),
       sqlLiteral(chamado.municipio!.trim()),
       `''`,
     ].join(', ') + ')';
@@ -146,10 +215,14 @@ export function chamadosToMysqlDump(
     ].join(', ');
     // UMA instrução por chamado: se o INEP não estiver no cadastro oficial,
     // só a instrução daquele chamado falha no import — os demais seguem.
+    // status_codigo NÃO é sobrescrito: o status é MANUAL (Spec §2.5) e um
+    // chamado já NORMALIZADO não pode regredir ao reimportar o dump.
     return [
       'INSERT INTO chamados (id_inep, numero_chamado_vivo, data_vivo, status_codigo, descricao_problema)',
       `  VALUES (${valores})`,
-      '  ON DUPLICATE KEY UPDATE data_vivo = VALUES(data_vivo), status_codigo = VALUES(status_codigo), descricao_problema = VALUES(descricao_problema);',
+      '  ON DUPLICATE KEY UPDATE',
+      '    data_vivo = COALESCE(VALUES(data_vivo), data_vivo),',
+      '    descricao_problema = COALESCE(VALUES(descricao_problema), descricao_problema);',
     ].join('\n');
   });
 
@@ -158,20 +231,48 @@ export function chamadosToMysqlDump(
       ? '-- (nenhum chamado para importar)'
       : [
           '-- 2) Chamados — UMA instrução por chamado:',
-          '--    • número repetido ATUALIZA (ON DUPLICATE KEY UPDATE);',
+          '--    • número repetido ATUALIZA data/descrição (NÃO sobrescreve o status);',
           '--    • INEP fora do cadastro oficial → só a instrução daquele chamado',
           '--      falha no import (os demais seguem; SHOW WARNINGS lista quais).',
           instrucoesChamados.join('\n\n'),
           '',
         ].join('\n');
 
+  // 3) Histórico de status (estrutura real: historico_status_chamado — FK
+  //    status_novo/status_anterior): o chamado importado nasce com o status
+  //    ATUAL registrado (status_anterior = NULL). IDEMPOTENTE via NOT EXISTS
+  //    por id_chamado: reimportar NÃO duplica o 1º evento (a tabela não tem
+  //    chave única).
+  const historicosChamados = validos.map((chamado) => {
+    const inc = sqlLiteral(chamado.numeroChamadoVivo.trim());
+    return [
+      'INSERT INTO historico_status_chamado (id_chamado, status_anterior, status_novo, observacao)',
+      `  SELECT c.id, NULL, c.status_codigo, 'Importado da extensão (Outlook Email Extractor)'`,
+      `  FROM chamados c`,
+      `  WHERE c.numero_chamado_vivo = ${inc}`,
+      `    AND NOT EXISTS (`,
+      `      SELECT 1 FROM historico_status_chamado h WHERE h.id_chamado = c.id`,
+      `    );`,
+    ].join('\n');
+  });
+
+  const blocoHistorico =
+    historicosChamados.length === 0
+      ? ''
+      : [
+          '-- 3) Histórico de status — 1º evento na CRIAÇÃO do chamado',
+          '--    (idempotente: NOT EXISTS por chamado; a tabela não tem chave única)',
+          historicosChamados.join('\n\n'),
+          '',
+        ].join('\n');
+
   const rodape =
     ignorados > 0
-      ? `-- [OEE] ${ignorados} e-mail(s) ignorado(s): sem nº de chamado (INC) ou sem INEP — não são chamados do schema.\n`
+      ? `-- [OEE] ${ignorados} e-mail(s) ignorado(s): sem nº de chamado (INC) ou INEP fora de 8 dígitos — não são chamados do schema.\n`
       : '';
 
   return {
-    sql: `${cabecalho}${blocoInep}\n${blocoChamados}\n${rodape}`,
+    sql: `${cabecalho}${blocoStatus}${blocoInep}\n${blocoChamados}\n${blocoHistorico}${rodape}`,
     exportados: validos.length,
     encerrados: 0,
     ignorados,
@@ -238,32 +339,48 @@ export function emailsToMysqlDump(
     geradoEm,
   );
 
-  // 3) ENCERRADO/CANCELAMENTO → UPDATE no chamado EXISTENTE: status
-  //    NORMALIZADO (decisão do responsável) e descricao_problema = o Motivo
-  //    do e-mail. Sem Motivo: só o status (a falha original é preservada).
-  //    Chamado inexistente no banco: 0 linhas alteradas (inofensivo).
+  // 4) ENCERRADO/CANCELAMENTO → transição para NORMALIZADO no histórico
+  //    (status_anterior = status atual, status_novo = NORMALIZADO, idempotente)
+  //    ANTES do UPDATE no chamado EXISTENTE: status NORMALIZADO e
+  //    descricao_problema = o Motivo do e-mail. Sem Motivo: só o status (a
+  //    falha original é preservada). Chamado inexistente: 0 linhas alteradas.
   const alvos = encerradoEmails
     .map((email) => ({ email, inc: valorInc(email) }))
     .filter((alvo): alvo is { email: EmailRecord; inc: string } => alvo.inc !== null);
   const instrucoes = alvos.map(({ email, inc }) => {
     const motivo = valorMotivo(email);
+    const incSql = sqlLiteral(inc);
+    const historico = [
+      'INSERT INTO historico_status_chamado (id_chamado, status_anterior, status_novo, observacao)',
+      `  SELECT c.id, c.status_codigo, 'NORMALIZADO', 'Encerrado (Outlook Email Extractor)'`,
+      '  FROM chamados c',
+      `  WHERE c.numero_chamado_vivo = ${incSql}`,
+      `    AND c.status_codigo <> 'NORMALIZADO'`,
+      '    AND NOT EXISTS (',
+      '      SELECT 1 FROM historico_status_chamado h',
+      `      WHERE h.id_chamado = c.id AND h.status_novo = 'NORMALIZADO'`,
+      '    );',
+    ].join('\n');
     const sets = motivo
       ? `status_codigo = 'NORMALIZADO', descricao_problema = ${sqlText(motivo)}`
       : `status_codigo = 'NORMALIZADO'`;
-    return [
+    const update = [
       'UPDATE chamados',
       `  SET ${sets}`,
-      `  WHERE numero_chamado_vivo = ${sqlLiteral(inc)};`,
+      `  WHERE numero_chamado_vivo = ${incSql};`,
     ].join('\n');
+    return `${historico}\n\n${update}`;
   });
   const blocoEncerrados =
     instrucoes.length === 0
       ? ''
       : [
-          '-- 3) E-mails ENCERRADO/CANCELAMENTO — atualizam o chamado EXISTENTE:',
-          '--    status NORMALIZADO (decisão do responsável) e descricao_problema',
-          '--    = o Motivo do e-mail (sem Motivo: só o status, a falha original',
-          '--    é preservada). Chamado inexistente no banco: 0 linhas alteradas.',
+          '-- 4) E-mails ENCERRADO/CANCELAMENTO — atualizam o chamado EXISTENTE:',
+          '--    histórico ANTES do UPDATE (status_anterior = status atual,',
+          '--    status_novo = NORMALIZADO, idempotente) e depois o UPDATE:',
+          '--    status NORMALIZADO + descricao_problema = Motivo do e-mail (sem',
+          '--    Motivo: só o status, a falha original é preservada).',
+          '--    Chamado inexistente no banco: 0 linhas alteradas.',
           instrucoes.join('\n\n'),
           '',
         ].join('\n');
@@ -316,7 +433,7 @@ export function estruturaExportacaoMysql(
     if (!chamado.numeroChamadoVivo.trim()) faltando.push('Nº chamado (INC)');
     // E-mails ENCERRADO geram UPDATE no chamado EXISTENTE (status NORMALIZADO
     // + descricao_problema = Motivo): INEP NÃO é exigido.
-    if (!encerrado && !chamado.inep?.trim()) faltando.push('INEP');
+    if (!encerrado && !inepValido(chamado.inep)) faltando.push('INEP (8 dígitos)');
     // Escola/UF/município NÃO bloqueiam: valem do cadastro oficial da tabela
     // inep (carga do CSV) — mostrados como '—' quando ausentes.
     return {

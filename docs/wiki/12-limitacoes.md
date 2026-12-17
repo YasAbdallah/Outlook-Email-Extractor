@@ -62,4 +62,7 @@ Não foram tratados como decisões tomadas.
   `inep` (carga do CSV de escolas) — o e-mail não precisa trazê-los;
 - E-mails **ENCERRADO/CANCELAMENTO** atualizam o chamado existente para
   status **NORMALIZADO** (sem Motivo, só o status — a falha original é
-  preservada).
+  preservada) e registram a transição no `historico_status_chamado`;
+- O export SQL só considera chamados com **INC** e **INEP de exatamente 8
+  dígitos** (`char(8)`) e exige que o `status_codigo` exista em
+  `status_chamado` — o script já inclui o seed do domínio oficial.

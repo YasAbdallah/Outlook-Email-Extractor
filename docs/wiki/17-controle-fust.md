@@ -183,18 +183,28 @@ fica registrado e a aba refletirá o banco na próxima carga.
 
 ### 5. Exportação SQL (aba Exportação/Backup)
 
-- **Chamados salvos** (`MySQL (.sql)`): script fiel ao schema — `INSERT
-  IGNORE INTO inep` (INEP existente **nunca é alterado**; sem conflito com o
-  cadastro oficial das 100.000 escolas) e **uma instrução por chamado** em
-  `INSERT INTO chamados` (INEP fora do cadastro derruba só aquela instrução
-  no import). Import **idempotente**: reimportar não duplica;
+- **Chamados salvos** (`MySQL (.sql)`): script fiel ao schema real
+  (`estrutura_bd_projeto_fust/`) e na ordem das FK (`status_chamado` → `inep`
+  → `chamados` → `historico_status_chamado`): seed do domínio oficial de
+  status com `INSERT IGNORE` (a tabela vem vazia nos dumps — sem ele as FK de
+  `status_codigo`/`status_novo` falham), `INSERT IGNORE INTO inep` (INEP
+  existente **nunca é alterado**; sem conflito com o cadastro oficial das
+  100.000 escolas) e **uma instrução por chamado** em `INSERT INTO chamados`
+  (INEP fora do cadastro derruba só aquela instrução no import). Import
+  **idempotente**: reimportar não duplica, **não sobrescreve `status_codigo`**
+  (status é manual; chamado NORMALIZADO não regride) e preserva a
+  `descricao_problema` existente quando o novo valor é NULL. O
+  `historico_status_chamado` recebe o 1º evento (`status_anterior = NULL`)
+  apenas na criação do chamado;
 - **E-mails → SQL** (visão estruturada): cada e-mail é derivado com as
   mesmas regras do modal (INC/INEP/falha/escola do assunto); **Pronto** =
-  INC + INEP presentes; e-mails com status `ignored` nem aparecem nem são
-  exportados; e-mails **ENCERRADO/CANCELAMENTO** geram
-  `UPDATE chamados SET status_codigo = 'NORMALIZADO', descricao_problema =
-  <Motivo> WHERE numero_chamado_vivo = …` — sem Motivo, só o status (a
-  falha original é preservada).
+  INC + INEP válido (exatamente 8 dígitos — coluna `char(8)`; INEP fora disso
+  é ignorado); e-mails com status `ignored` nem aparecem nem são exportados;
+  e-mails **ENCERRADO/CANCELAMENTO** registram a transição no
+  `historico_status_chamado` (`status_anterior = status atual`, `status_novo =
+  NORMALIZADO`, idempotente) e geram `UPDATE chamados SET status_codigo =
+  'NORMALIZADO', descricao_problema = <Motivo> WHERE numero_chamado_vivo = …`
+  — sem Motivo, só o status (a falha original é preservada).
 
 ### 6. Títulos pela norma do perfil
 

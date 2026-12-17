@@ -378,3 +378,28 @@ prontos, mas a validaÃ§Ã£o em produÃ§Ã£o permanece pendente --- veja
 - Verificacao: typecheck/lint limpos (1 warning pre-existente), 300 testes
   + 4 E2E verdes; detect-changes risco HIGH (simbolos movidos, fluxos
   internos do engine; rede de seguranca completa executada).
+
+## Compatibilidade do export SQL com o schema real — 2026-12-17
+
+- Fonte da verdade: `docs/formulario_controle/estrutura_bd_projeto_fust/`
+  (13 dumps reais). `src/export/mysql.ts` agora gera SQL fiel ao schema e na
+  ordem das FK: `status_chamado` (seed do dominio oficial via INSERT IGNORE;
+  a tabela vem vazia nos dumps e as FK de `chamados.status_codigo`,
+  `historico_status_chamado.status_novo/status_anterior` exigem o codigo) ->
+  `inep` (INSERT IGNORE) -> `chamados` -> `historico_status_chamado`.
+- `chamados` ON DUPLICATE KEY UPDATE nao sobrescreve mais `status_codigo`
+  (status e manual; chamado NORMALIZADO nao regride ao reimportar) e usa
+  COALESCE para preservar `descricao_problema` existente.
+- `historico_status_chamado`: 1o evento (status_anterior NULL) apenas na
+  criacao (NOT EXISTS por id_chamado, tabela sem chave unica); e-mails
+  ENCERRADO registram a transicao (status_anterior = status atual,
+  status_novo = NORMALIZADO) ANTES do UPDATE.
+- Validacao de colunas: INEP exatamente 8 digitos (`char(8)`), UF normalizada
+  para 2 letras maiusculas (`char(2)` + CHECK), limites de escola 255 /
+  municipio 150 e INC varchar(50). INEP invalido vira ignorado na visao
+  estruturada.
+- Verificacao: 307 testes unitarios + 4 E2E verdes; import real num banco
+  descartavel no MySQL do Docker (status_chamado vazio) criou seed/inep/
+  chamados/historicos (3 eventos) e a reimportacao manteve 2 chamados, 3
+  historicos e status NORMALIZADO; detect-changes risco critical (mysql.ts
+  alimenta todos os fluxos de exportacao; rede de seguranca completa).

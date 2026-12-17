@@ -80,7 +80,13 @@ SQL para o banco `projeto_fust` (ver [Controle FUST](17-controle-fust.md)):
   pelo mesmo conjunto de regras, com **visão estruturada** antes de exportar
   (o que está pronto, o que falta, ENCERRADO que viram `UPDATE` de status).
 
-Ambos geram script **idempotente** (reimportar não duplica), com `INSERT
-IGNORE` no cadastro oficial de escolas e **uma instrução por chamado**.
+Ambos geram script **idempotente** (reimportar não duplica), fiel ao schema
+real (`docs/formulario_controle/estrutura_bd_projeto_fust/`) e na ordem das
+FK: **`status_chamado`** (seed do domínio oficial via `INSERT IGNORE`, pois a
+tabela vem vazia nos dumps), **`inep`** (`INSERT IGNORE` — cadastro oficial
+nunca é alterado) e **`chamados`** (uma instrução por chamado; reimportar não
+sobrescreve o `status_codigo` manual nem apaga a descrição existente). O
+**`historico_status_chamado`** recebe o 1º evento só na criação do chamado e,
+nos e-mails ENCERRADO, a transição para `NORMALIZADO` antes do `UPDATE`.
 Nenhum dado sai da sua máquina: o arquivo `.sql` é importado manualmente
 (phpMyAdmin/Workbench/CLI).
