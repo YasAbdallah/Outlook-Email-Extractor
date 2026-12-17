@@ -357,3 +357,24 @@ prontos, mas a validaÃ§Ã£o em produÃ§Ã£o permanece pendente --- veja
 - Verificacao: typecheck/lint limpos (1 warning pre-existente), 300 testes +
   4 E2E verdes; detect-changes sem sobreposicao de simbolos indexados
   (risco nao HIGH/CRITICAL).
+
+
+## Modularizacao do engine de conteudo (fase 2) - 2026-12-17
+
+- outlook-content.ts (870 -> 184) vira orquestrador fino: scan (ordem exata
+  FOLDER_OBSERVED -> detectCandidates -> DETECTED_CANDIDATES -> portao de
+  escopo -> detectArrivals -> maybeAutoSweep), listener onMessage,
+  bootstrap e registro de instancia.
+- Movimento verbatim em 4 modulos coesos: instancia.ts (58: takeover,
+  registro, CONTENT_BUILD, lock compartilhado de varredura), runtime.ts
+  (119: adapter/observer, send/getStatus, contexto invalidado, scanOnce e
+  gate de supressao de mutacoes), chegadas.ts (315: baseline persistido por
+  pasta, escopo aprendido, cooldowns, fila de chegadas, detectArrivals,
+  rowIdentity, openRow), varredura.ts (317: maybeAutoSweep, sweepFolder,
+  sweepAllHistory, openRows, restauracao da leitura).
+- Estado mutavel ficou no modulo dono (baseline/escopo em chegadas, flags de
+  varredura em varredura), acessado por funcoes exportadas; runtime segue
+  base sem ciclos de import (orquestrador registra o scan real via bindScan).
+- Verificacao: typecheck/lint limpos (1 warning pre-existente), 300 testes
+  + 4 E2E verdes; detect-changes risco HIGH (simbolos movidos, fluxos
+  internos do engine; rede de seguranca completa executada).
