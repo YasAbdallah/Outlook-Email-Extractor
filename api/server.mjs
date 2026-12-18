@@ -108,11 +108,18 @@ app.get('/chamados', limitar(60), async (req, res) => {
   try {
     const [linhas] = await pool.query(
       `SELECT
+         c.id                    AS idChamado,
          c.numero_chamado_vivo   AS numeroChamadoVivo,
          c.data_vivo             AS dataVivo,
+         c.rat                   AS rat,
          c.status_codigo         AS statusCodigo,
          c.descricao_problema    AS descricaoProblema,
          c.observacao            AS observacao,
+         c.pendencia             AS pendencia,
+         c.status_vivo           AS statusVivo,
+         c.data_acionamento_parceiro AS dataAcionamento,
+         pr.nome                 AS parceiroResponsavel,
+         pi.nome                 AS parceiroImplantacao,
          i.inep                  AS inep,
          i.nome_escola           AS nomeEscola,
          i.uf                    AS uf,
@@ -123,10 +130,52 @@ app.get('/chamados', limitar(60), async (req, res) => {
        LEFT JOIN inep i ON i.id = c.id_inep
        WHERE c.numero_chamado_vivo NOT LIKE 'PAC-CSV-%'
          AND COALESCE(c.observacao, '') NOT LIKE ?
+       LEFT JOIN parceiro pr ON pr.id = c.parceiro_responsavel_id
+       LEFT JOIN parceiro pi ON pi.id = c.parceiro_implantacao_id
        ORDER BY c.created_at DESC, c.id DESC`,
       [`${MARCADOR_PLACEHOLDER_PAC}%`],
     );
-    return res.json({ chamados: linhas });
+    // PACs por chamado (mais recente primeiro) para o modal Detalhes do Registro.
+    const [pacs] = await pool.query(
+      `SELECT
+         p.id_chamado               AS idChamado,
+         p.equipamento_defeito      AS equipamentoDefeito,
+         p.modelo_equipamento       AS modeloEquipamento,
+         p.defeito                  AS defeito,
+         p.numero_serie             AS numeroSerie,
+         p.status_codigo            AS statusCodigo,
+         p.observacao               AS observacao,
+         p.data_abertura_pac        AS dataAberturaPac,
+         p.data_envio_codigo_autorizacao AS dataEnvioCodigoAutorizacao,
+         p.solicitante              AS solicitante,
+         p.codigo_adm               AS codigoAdm,
+         p.codigo_postagem          AS codigoPostagem,
+         p.prazo_postagem           AS prazoPostagem,
+         p.data_validade_postagem   AS dataValidadePostagem,
+         p.data_postagem_parceiro   AS dataPostagemParceiro,
+         p.remetente_nome           AS remetenteNome,
+         p.remetente_cpf            AS remetenteCpf,
+         p.remetente_rg             AS remetenteRg,
+         p.remetente_cnpj           AS remetenteCnpj,
+         p.remetente_endereco       AS remetenteEndereco,
+         p.remetente_cep            AS remetenteCep,
+         p.destinatario_nome        AS destinatarioNome,
+         p.destinatario_endereco    AS destinatarioEndereco,
+         p.destinatario_cep         AS destinatarioCep
+       FROM pac p
+       ORDER BY p.created_at DESC, p.id DESC`,
+    );
+    const pacsPorChamado = new Map();
+    for (const { idChamado, ...pac } of pacs) {
+      const lista = pacsPorChamado.get(idChamado) ?? [];
+      lista.push(pac);
+      pacsPorChamado.set(idChamado, lista);
+    }
+    const chamados = linhas.map(({ idChamado, ...chamado }) => ({
+      ...chamado,
+      pacs: pacsPorChamado.get(idChamado) ?? [],
+    }));
+    return res.json({ chamados });
   } catch (error) {
     console.error('[api] GET /chamados:', error.message);
     return res.status(503).json({ error: 'Banco indisponível.' });

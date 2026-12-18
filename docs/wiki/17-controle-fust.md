@@ -110,6 +110,23 @@ Com o controle **com chamado associado**:
   vem em uma fatia futura);
 - **Histórico de status** do chamado aparece abaixo (status anterior → novo, com data).
 
+## Detalhes do Registro (modal de consulta)
+
+Cada chamado pode ser consultado por inteiro sem editar nada. No modo banco, **clique em
+qualquer linha da tabela** (ou pressione Enter/Espaço com a linha focada); no fluxo local,
+use o botão **Detalhes do Registro** no card do chamado vinculado.
+
+- O modal abre centralizado na aba **Chamados** (13 campos: Nº do chamado, INEP, escola,
+  data Vivo, RAT, status, observação, pendência, status Vivo, data de acionamento,
+  parceiro responsável, parceiro de implantação e descrição do problema);
+- A aba **PAC** mostra os 23 campos do PAC em cinco colunas (equipamento/defeito, dados de
+  controle, código/prazo de postagem, remetente e destinatário), com rolagem interna;
+- Datas são exibidas em **DD/MM/AAAA**; CPF/CNPJ/CEP recebem máscara apenas na exibição e o
+  RG preserva a formatação original; campo sem informação aparece como **—** (nenhum dado
+  é inventado);
+- **Somente leitura**: Cancelar, Fechar, o X do cabeçalho e Esc encerram o modal sem
+  salvar; as abas funcionam por clique ou teclado (setas, Home e End).
+
 ## Como os dados ficam guardados
 
 Tudo é **local** (IndexedDB, mesmo banco da extensão — sem nuvem):
@@ -131,8 +148,10 @@ Garantias:
 
 ## Limitações conhecidas desta fase
 
-- **RAT enviado, parceiros, visitas, AP e PAC** — seções da especificação ainda não
-  implementadas (fatias futuras);
+- **RAT enviado, parceiros, visitas, AP e PAC** — seções de edição/captura local ainda não
+  implementadas (fatias futuras); o modal Detalhes do Registro já exibe esses dados quando
+  eles vêm do banco (RAT, parceiros e PAC). No fluxo local, os campos sem registro
+  aparecem como "—";
 - **Sem edição de campos** de um chamado já vinculado (somente o status do controle é
   editável a qualquer momento);
 - **Sem autenticação** — não há usuário responsável registrado nos eventos (a extensão
@@ -156,7 +175,8 @@ docker compose up -d
   (100.000 escolas do CSV — o arquivo **não é versionado**; deixe-o em
   `docs/formulario_controle/escolas.csv` antes de subir);
 - Serviço **`api`** (`node:20-alpine`, porta 3000): `GET /health`,
-  `GET /chamados` (JOIN com o cadastro INEP), `POST /chamados` (upsert por
+  `GET /chamados` (JOIN com o cadastro INEP e parceiros + PACs do chamado, mais recente
+  primeiro), `POST /chamados` (upsert por
   INC). **Token obrigatório** (header `x-api-token`) e **SQL sempre
   parametrizado**; o status gravado é validado contra a própria tabela
   `status_chamado`.
@@ -180,8 +200,9 @@ integridade dos registros PAC. A tabela também é paginada no cliente (10/25/50
 linhas por página, padrão 25) e tem filtros combináveis de pesquisa por texto
 (nº do chamado, INEP, escola, UF, município, descrição), status do chamado e
 período de data do chamado, além de uma linha de filtros por coluna dentro do
-cabeçalho da tabela (`thead`). Sem API configurada, o fluxo local (IndexedDB)
-continua.
+cabeçalho da tabela (`thead`). Clicar em uma linha abre o modal **Detalhes do Registro**
+(consulta somente leitura de Chamados + PAC). Sem API configurada, o fluxo local
+(IndexedDB) continua.
 
 ### 4. Salvar grava no banco
 
@@ -234,6 +255,7 @@ veja `docs/controle-fust.md` no repositório. Componentes principais:
 - `src/dashboard/pages/controle-fust/BancoChamadosView.tsx` — a tabela dos chamados do MySQL;
 - `src/dashboard/controle-fust/controle-modal.tsx` — composição do modal (carregando/erro + form + resumo);
 - `src/dashboard/controle-fust/ChamadoForm.tsx` / `ChamadoResumo.tsx` / `controle-ui.tsx` — seções do modal;
+- `src/dashboard/controle-fust/detalhes-registro/` — modal **Detalhes do Registro** (`DetalhesRegistroModal.tsx`, `ChamadosTab.tsx`, `PACTab.tsx`, `campos.tsx`, `modelo.ts`: consulta somente leitura, abas acessíveis, formatação de datas/máscaras);
 - `src/dashboard/controle-fust/use-controle.ts` — estado do modal (idempotência, dirty-state, guard de corrida; salvar grava no banco via POST);
 - `src/controle-fust/types.ts` — domínio de status e registros;
 - `src/controle-fust/repository-*.ts` / `use-cases.ts` — persistência e regras;

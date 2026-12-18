@@ -7,18 +7,53 @@ import { z } from 'zod';
  * (docs/AGENTS.md §Padrões). O token vai no header `x-api-token`.
  */
 
+/** Registro PAC do banco (23 campos exibidos no modal Detalhes do Registro). */
+export const PacBancoSchema = z.object({
+  equipamentoDefeito: z.string().nullable().optional(),
+  modeloEquipamento: z.string().nullable().optional(),
+  defeito: z.string().nullable().optional(),
+  numeroSerie: z.string().nullable().optional(),
+  statusCodigo: z.string().nullable().optional(),
+  observacao: z.string().nullable().optional(),
+  dataAberturaPac: z.string().nullable().optional(),
+  dataEnvioCodigoAutorizacao: z.string().nullable().optional(),
+  solicitante: z.string().nullable().optional(),
+  codigoAdm: z.string().nullable().optional(),
+  codigoPostagem: z.string().nullable().optional(),
+  prazoPostagem: z.string().nullable().optional(),
+  dataValidadePostagem: z.string().nullable().optional(),
+  dataPostagemParceiro: z.string().nullable().optional(),
+  remetenteNome: z.string().nullable().optional(),
+  remetenteCpf: z.string().nullable().optional(),
+  remetenteRg: z.string().nullable().optional(),
+  remetenteCnpj: z.string().nullable().optional(),
+  remetenteEndereco: z.string().nullable().optional(),
+  remetenteCep: z.string().nullable().optional(),
+  destinatarioNome: z.string().nullable().optional(),
+  destinatarioEndereco: z.string().nullable().optional(),
+  destinatarioCep: z.string().nullable().optional(),
+});
+
 export const ChamadoBancoSchema = z.object({
   numeroChamadoVivo: z.string().min(1),
   dataVivo: z.string().nullable(),
+  rat: z.string().nullable().optional(),
   statusCodigo: z.string().min(1),
   descricaoProblema: z.string().nullable(),
   observacao: z.string().nullable(),
+  pendencia: z.string().nullable().optional(),
+  statusVivo: z.string().nullable().optional(),
+  dataAcionamento: z.string().nullable().optional(),
+  parceiroResponsavel: z.string().nullable().optional(),
+  parceiroImplantacao: z.string().nullable().optional(),
   inep: z.string().nullable(),
   nomeEscola: z.string().nullable(),
   uf: z.string().nullable(),
   municipio: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  /** PACs do chamado (mais recente primeiro). Opcional para compatibilidade com respostas antigas. */
+  pacs: z.array(PacBancoSchema).optional(),
 });
 
 export const ChamadosDoBancoSchema = z.object({
@@ -26,6 +61,7 @@ export const ChamadosDoBancoSchema = z.object({
 });
 
 export type ChamadoBanco = z.infer<typeof ChamadoBancoSchema>;
+export type PacBanco = z.infer<typeof PacBancoSchema>;
 
 /**
  * Placeholders criados pela importação da Planilha PAC apenas para satisfazer

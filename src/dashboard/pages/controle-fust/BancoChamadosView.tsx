@@ -4,6 +4,8 @@ import { Button, Card, Field, Input, Select } from '@/ui/components';
 import { useT } from '@/ui/store';
 import { usePagination } from '@/dashboard/hooks/use-pagination';
 import type { ChamadoBanco } from '@/services/bd-api';
+import { DetalhesRegistroModal } from '@/dashboard/controle-fust/detalhes-registro/DetalhesRegistroModal';
+import { detalhesDoChamadoBanco, type DetalhesDoRegistro } from '@/dashboard/controle-fust/detalhes-registro/modelo';
 import { filterBancoChamados } from './banco-chamados-filters';
 
 /**
@@ -39,6 +41,8 @@ export function BancoChamadosView({
   const [status, setStatus] = useState('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  /** Registro aberto no modal "Detalhes do Registro" (clique na linha). */
+  const [detalhe, setDetalhe] = useState<DetalhesDoRegistro | null>(null);
 
   const filtrados = useMemo(
     () => filterBancoChamados(lista, { search, numero, inep, escola, descricao, status, dateFrom, dateTo }),
@@ -217,7 +221,19 @@ export function BancoChamadosView({
             </thead>
             <tbody>
               {pageItems(filtrados).map((chamado) => (
-                <tr key={chamado.numeroChamadoVivo} className="border-t align-top">
+                <tr
+                  key={chamado.numeroChamadoVivo}
+                  className="cursor-pointer border-t align-top hover:bg-secondary/50 focus-visible:bg-secondary/60 focus-visible:outline-none"
+                  tabIndex={0}
+                  title={t('detalhesRegistro')}
+                  onClick={() => setDetalhe(detalhesDoChamadoBanco(chamado))}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      setDetalhe(detalhesDoChamadoBanco(chamado));
+                    }
+                  }}
+                >
                   <td className="whitespace-nowrap p-3">{chamado.numeroChamadoVivo}</td>
                   <td className="p-3">{chamado.inep ?? '—'}</td>
                   <td className="p-3">{chamado.nomeEscola ?? '—'}</td>
@@ -269,6 +285,16 @@ export function BancoChamadosView({
         </div>
       ) : null}
       <p className="text-xs text-muted-foreground">{t('bdRodape')}</p>
+      {detalhe ? (
+        <DetalhesRegistroModal
+          open
+          onOpenChange={(open) => {
+            if (!open) setDetalhe(null);
+          }}
+          chamado={detalhe.chamado}
+          pac={detalhe.pac}
+        />
+      ) : null}
     </div>
   );
 }

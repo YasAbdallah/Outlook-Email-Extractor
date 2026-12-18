@@ -316,20 +316,20 @@ prontos, mas a validaÃƒÂ§ÃƒÂ£o em produÃƒÂ§ÃƒÂ£o permanece pendente --- veja
 - Verificado no container real: GET /chamados -> 200 com token; 401 sem.
 
 
-## Componentizacao do painel (clean code) — 2026-12-17
+## Componentizacao do painel (clean code) ï¿½ 2026-12-17
 
 - pages.tsx (1.565 linhas, 8 paginas inteiras) dividido em src/dashboard/pages/:
-  DashboardPage (225) · EmailsPage (365, com EmailDetail/FieldEditor/Meta) ·
-  RulesPage (175) · ProfilesPage (116) · AuditPage (35) · ExportPage (265) ·
-  SettingsPage (224, com GraphSettings) · shared.tsx (155: titulos, cores,
+  DashboardPage (225) ï¿½ EmailsPage (365, com EmailDetail/FieldEditor/Meta) ï¿½
+  RulesPage (175) ï¿½ ProfilesPage (116) ï¿½ AuditPage (35) ï¿½ ExportPage (265) ï¿½
+  SettingsPage (224, com GraphSettings) ï¿½ shared.tsx (155: titulos, cores,
   SettingSwitch, formatDate, statusOptions, PatternTester, SweepButton).
-- pages.tsx virou roteador (8 linhas): re-exporta as paginas — App.tsx intacto.
+- pages.tsx virou roteador (8 linhas): re-exporta as paginas ï¿½ App.tsx intacto.
 - Extracao verbatim via script (mesmo comportamento); imports reconstruidos
   apenas com os identificadores usados por arquivo.
 - Verificacao: typecheck/lint limpos, 300 testes + 4 E2E verdes.
 
 
-## Clean code fase 2 — hooks e subcomponentes — 2026-12-17
+## Clean code fase 2 ï¿½ hooks e subcomponentes ï¿½ 2026-12-17
 
 - Hook compartilhado use-pagination.ts (paginacao client-side padronizada):
   usada na aba E-mails e na aba Controle FUST (reset de pagina por filtro via
@@ -436,3 +436,40 @@ prontos, mas a validaÃƒÂ§ÃƒÂ£o em produÃƒÂ§ÃƒÂ£o permanece pendente --- veja
   unitario cobrindo PAC-CSV-*, RITM6280420 e chamado real.
 - Verificacao: testes unitarios + typecheck/lint + chamada real GET /chamados
   no container apos restart (6.156 linhas, sem placeholders).
+
+
+## Controle FUST: listar somente chamados reais (sem placeholders do PAC) - 2026-12-18
+
+- A importacao da Planilha PAC criou 170 chamados placeholder em chamados
+  (169 PAC-CSV-<linha> + RITM6280420) apenas para cumprir pac.id_chamado;
+  eles apareciam no topo da listagem do Controle FUST por created_at DESC.
+- GET /chamados (api/server.mjs) passou a excluir esses placeholders
+  (numero_chamado_vivo LIKE 'PAC-CSV-%' ou observacao com o marcador
+  'Chamado placeholder criado pela importacao PAC%'), mantendo os 6.156
+  chamados reais e a integridade dos 578 registros de pac.
+- listarChamadosDoBanco (src/services/bd-api.ts) aplica o mesmo filtro sobre
+  a resposta validada por Zod (protecao contra API desatualizada), com teste
+  unitario cobrindo PAC-CSV-*, RITM6280420 e chamado real.
+- Verificacao: testes unitarios + typecheck/lint + chamada real GET /chamados
+  no container apos restart (6.156 linhas, sem placeholders).
+
+## Modal "Detalhes do Registro" (Chamados + PAC) - 2026-12-18
+
+- Especificacao: `docs/formulario_controle/modal.md`; componentes em
+  `src/dashboard/controle-fust/detalhes-registro/` (`DetalhesRegistroModal`,
+  `ChamadosTab`, `PACTab`, `campos` com `SectionHeader`/`DetailField`/
+  `StatusBadge`, `modelo` com mapeamento e formatacao).
+- Consulta somente leitura: cabecalho e rodape fixos, conteudo com rolagem
+  interna, abas acessiveis (Chamados padrao + PAC; setas/Home/End; sem recriar
+  o modal). Aba Chamados com os 13 campos (4 colunas; descricao do problema na
+  linha completa) e aba PAC com os 23 campos na ordem do documento (5 colunas).
+- Dados reais por props: `GET /chamados` agora faz JOIN de parceiros
+  (responsavel/implantacao) e inclui RAT/pendencia/status Vivo/data acionamento
+  + `pacs` do chamado (mais recente primeiro); schema Zod de `ChamadoBanco`
+  estendido com `PacBancoSchema`. Sem PAC/RAT no local, campos exibem "â€”".
+- Datas em DD/MM/AAAA sem deslocar o dia; CPF/CNPJ/CEP com mascara apenas na
+  exibicao; RG preserva o original; valores do banco nao sao alterados.
+- Entrada: clique/Enter/Espaco na linha da tabela do banco (nova coluna nao
+  criada; tabela paginada/filtrada intacta) e botao no card do chamado local.
+- Verificacao: typecheck limpo, lint sem erros (1 warning pre-existente em
+  App.tsx), 329 testes verdes; i18n pt-BR/en; wiki 17 + PDF atualizados.
