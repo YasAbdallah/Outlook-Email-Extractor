@@ -420,3 +420,24 @@ prontos, mas a validaÃ§Ã£o em produÃ§Ã£o permanece pendente --- veja
   banco descartavel no MySQL do Docker: INEP oficial preservado, INEP ausente
   virou cadastro pendente (33145865 -> RJ), 3 chamados + 3 historicos
   gravados, reimport idempotente.
+
+## Modal "Detalhes do Registro" (Chamados + PAC) - 2026-12-18
+
+- Especificacao: `docs/formulario_controle/modal.md`; componentes em
+  `src/dashboard/controle-fust/detalhes-registro/` (`DetalhesRegistroModal`,
+  `ChamadosTab`, `PACTab`, `campos` com `SectionHeader`/`DetailField`/
+  `StatusBadge`, `modelo` com mapeamento e formatacao).
+- Consulta somente leitura: cabecalho e rodape fixos, conteudo com rolagem
+  interna, abas acessiveis (Chamados padrao + PAC; setas/Home/End; sem recriar
+  o modal). Aba Chamados com os 13 campos (4 colunas; descricao do problema na
+  linha completa) e aba PAC com os 23 campos na ordem do documento (5 colunas).
+- Dados reais por props: `GET /chamados` agora faz JOIN de parceiros
+  (responsavel/implantacao) e inclui RAT/pendencia/status Vivo/data acionamento
+  + `pacs` do chamado (mais recente primeiro); schema Zod de `ChamadoBanco`
+  estendido com `PacBancoSchema`. Sem PAC/RAT no local, campos exibem "—".
+- Datas em DD/MM/AAAA sem deslocar o dia; CPF/CNPJ/CEP com mascara apenas na
+  exibicao; RG preserva o original; valores do banco nao sao alterados.
+- Entrada: clique/Enter/Espaco na linha da tabela do banco (nova coluna nao
+  criada; tabela paginada/filtrada intacta) e botao no card do chamado local.
+- Verificacao: typecheck limpo, lint sem erros (1 warning pre-existente em
+  App.tsx), 329 testes verdes; i18n pt-BR/en; wiki 17 + PDF atualizados.

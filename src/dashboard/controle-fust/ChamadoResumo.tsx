@@ -1,7 +1,11 @@
-import { Badge, Card, CardContent, CardHeader, CardTitle } from '@/ui/components';
+import { useState } from 'react';
+import { FileText } from 'lucide-react';
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from '@/ui/components';
 import { useT } from '@/ui/store';
 import { useControleFustStore } from './use-controle';
 import { ReadOnly } from './controle-ui';
+import { DetalhesRegistroModal } from './detalhes-registro/DetalhesRegistroModal';
+import { detalhesDoChamadoLocal } from './detalhes-registro/modelo';
 import { formatDate } from '../pages/shared';
 
 /**
@@ -14,14 +18,20 @@ export function ChamadoResumo() {
   const t = useT();
   const chamado = useControleFustStore((state) => state.chamado);
   const historico = useControleFustStore((state) => state.historico);
+  const [detalhesAbertos, setDetalhesAbertos] = useState(false);
 
   // Só renderiza com chamado vinculado (a página só exibe o resumo nesse caso).
   if (!chamado) return null;
+  const detalhes = detalhesDoChamadoLocal(chamado);
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex-row items-center justify-between space-y-0">
         <CardTitle>{t('chamado')}</CardTitle>
+        <Button size="sm" variant="outline" onClick={() => setDetalhesAbertos(true)}>
+          <FileText className="h-4 w-4" aria-hidden />
+          {t('detalhesRegistro')}
+        </Button>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="space-y-4">
@@ -57,6 +67,16 @@ export function ChamadoResumo() {
           </div>
         </div>
       </CardContent>
+      {detalhesAbertos ? (
+        <DetalhesRegistroModal
+          open
+          onOpenChange={(open) => {
+            if (!open) setDetalhesAbertos(false);
+          }}
+          chamado={detalhes.chamado}
+          pac={detalhes.pac}
+        />
+      ) : null}
     </Card>
   );
 }
