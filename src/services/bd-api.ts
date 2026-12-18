@@ -27,6 +27,23 @@ export const ChamadosDoBancoSchema = z.object({
 
 export type ChamadoBanco = z.infer<typeof ChamadoBancoSchema>;
 
+/**
+ * Placeholders criados pela importação da Planilha PAC apenas para satisfazer
+ * `pac.id_chamado`. Não são chamados operacionais: ficam fora da listagem do
+ * Controle FUST (o servidor já os exclui; o filtro no cliente protege contra
+ * uma API desatualizada).
+ */
+export const MARCADOR_PLACEHOLDER_PAC = 'Chamado placeholder criado pela importação PAC';
+
+export function ehChamadoPlaceholderPac(
+  chamado: Pick<ChamadoBanco, 'numeroChamadoVivo' | 'observacao'>,
+): boolean {
+  return (
+    chamado.numeroChamadoVivo.startsWith('PAC-CSV-') ||
+    (chamado.observacao ?? '').startsWith(MARCADOR_PLACEHOLDER_PAC)
+  );
+}
+
 /** Gravação (modal Controle FUST → POST /chamados, upsert por INC). */
 export interface GravacaoChamado {
   numeroChamadoVivo: string;
@@ -82,7 +99,8 @@ export async function listarChamadosDoBanco(
 ): Promise<ChamadoBanco[]> {
   if (!urlBase(baseUrl)) throw new ApiBancoError('API do banco não configurada.', null);
   const resposta = await pedir(`${urlBase(baseUrl)}/chamados`, token);
-  return ChamadosDoBancoSchema.parse(await resposta.json()).chamados;
+  return ChamadosDoBancoSchema.parse(await resposta.json())
+    .chamados.filter((chamado) => !ehChamadoPlaceholderPac(chamado));
 }
 
 /** Salva (upsert) um chamado no banco — usado pelo modal ao salvar. */

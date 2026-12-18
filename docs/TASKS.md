@@ -420,3 +420,19 @@ prontos, mas a validaÃ§Ã£o em produÃ§Ã£o permanece pendente --- veja
   banco descartavel no MySQL do Docker: INEP oficial preservado, INEP ausente
   virou cadastro pendente (33145865 -> RJ), 3 chamados + 3 historicos
   gravados, reimport idempotente.
+
+
+## Controle FUST: listar somente chamados reais (sem placeholders do PAC) - 2026-12-18
+
+- A importacao da Planilha PAC criou 170 chamados placeholder em chamados
+  (169 PAC-CSV-<linha> + RITM6280420) apenas para cumprir pac.id_chamado;
+  eles apareciam no topo da listagem do Controle FUST por created_at DESC.
+- GET /chamados (api/server.mjs) passou a excluir esses placeholders
+  (numero_chamado_vivo LIKE 'PAC-CSV-%' ou observacao com o marcador
+  'Chamado placeholder criado pela importacao PAC%'), mantendo os 6.156
+  chamados reais e a integridade dos 578 registros de pac.
+- listarChamadosDoBanco (src/services/bd-api.ts) aplica o mesmo filtro sobre
+  a resposta validada por Zod (protecao contra API desatualizada), com teste
+  unitario cobrindo PAC-CSV-*, RITM6280420 e chamado real.
+- Verificacao: testes unitarios + typecheck/lint + chamada real GET /chamados
+  no container apos restart (6.156 linhas, sem placeholders).

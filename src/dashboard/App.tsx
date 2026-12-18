@@ -78,7 +78,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [setPage]);
 
   // Contagens vivas das bandas de navegação: só onde carregam significado.
   const pendingCount = emails.filter((email) => email.status === 'pending').length;

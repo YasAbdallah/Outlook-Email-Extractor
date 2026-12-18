@@ -46,6 +46,38 @@ describe('listarChamadosDoBanco', () => {
     );
   });
 
+  it('ignora placeholders da importação PAC (PAC-CSV-* e RITM sem chamado real)', async () => {
+    const real = RESPOSTA.chamados[0]!;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({
+          chamados: [
+            real,
+            {
+              ...real,
+              numeroChamadoVivo: 'PAC-CSV-0002',
+              observacao: 'Chamado placeholder criado pela importação PAC (registro CSV 2).',
+            },
+            {
+              ...real,
+              numeroChamadoVivo: 'RITM6280420',
+              observacao: 'Chamado placeholder criado pela importação PAC (registro CSV 408).',
+            },
+            {
+              ...real,
+              numeroChamadoVivo: 'PAC-CSV-9999',
+              observacao: null,
+            },
+          ],
+        }), { status: 200 }),
+      ),
+    );
+
+    const chamados = await listarChamadosDoBanco('http://localhost:3000', 'segredo');
+    expect(chamados.map((chamado) => chamado.numeroChamadoVivo)).toEqual(['INC10723129']);
+  });
+
   it('erro HTTP → ApiBancoError com o detalhe da API', async () => {
     vi.stubGlobal(
       'fetch',

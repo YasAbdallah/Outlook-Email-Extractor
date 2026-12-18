@@ -11,7 +11,9 @@
  *
  * Rotas:
  * - GET  /health    (sem auth) — liveness para o compose/monitoring;
- * - GET  /chamados  — lista os chamados com o cadastro INEP (JOIN);
+ * - GET  /chamados  — lista os chamados reais (JOIN com cadastro INEP),
+ *   excluindo os placeholders criados só para satisfazer a FK de `pac` na
+ *   importação da Planilha PAC;
  * - POST /chamados  — upsert por numero_chamado_vivo (INSERT IGNORE no
  *   cadastro inep quando completo; ON DUPLICATE KEY UPDATE nos chamados).
  *
@@ -92,6 +94,11 @@ async function statusValido(codigo) {
   return linhas.length > 0 ? codigo : null;
 }
 
+// Chamados sem INC real criados pela importação da Planilha PAC apenas para
+// cumprir `pac.id_chamado` (FK). Não são chamados operacionais e não entram
+// na listagem do Controle FUST.
+const MARCADOR_PLACEHOLDER_PAC = 'Chamado placeholder criado pela importação PAC';
+
 app.get('/health', (_req, res) => {
   res.json({ ok: true });
 });
@@ -114,7 +121,10 @@ app.get('/chamados', limitar(60), async (req, res) => {
          c.updated_at            AS updatedAt
        FROM chamados c
        LEFT JOIN inep i ON i.id = c.id_inep
+       WHERE c.numero_chamado_vivo NOT LIKE 'PAC-CSV-%'
+         AND COALESCE(c.observacao, '') NOT LIKE ?
        ORDER BY c.created_at DESC, c.id DESC`,
+      [`${MARCADOR_PLACEHOLDER_PAC}%`],
     );
     return res.json({ chamados: linhas });
   } catch (error) {

@@ -172,7 +172,11 @@ ao endereço** (permissão do navegador, concedida uma vez por endereço).
 Com a API configurada, o Controle FUST mostra a tabela do banco
 (`chamados` + cadastro `inep`: Nº chamado, INEP, escola, data, status,
 descrição da falha) — inclusive o status **NORMALIZADO** gravado pelos
-e-mails de encerramento. A tabela também é paginada no cliente (10/25/50/100
+e-mails de encerramento. Ficam **fora da listagem** os chamados placeholder
+criados pela importação da Planilha PAC apenas para satisfazer a FK de `pac`
+(`PAC-CSV-*` e o `RITM6280420` marcado com `Chamado placeholder criado pela
+importação PAC` no campo `observacao`); eles continuam no banco para manter a
+integridade dos registros PAC. A tabela também é paginada no cliente (10/25/50/100
 linhas por página, padrão 25) e tem filtros combináveis de pesquisa por texto
 (nº do chamado, INEP, escola, UF, município, descrição), status do chamado e
 período de data do chamado, além de uma linha de filtros por coluna dentro do

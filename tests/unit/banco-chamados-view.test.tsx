@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BancoChamadosView } from '@/dashboard/pages/controle-fust/BancoChamadosView';
 import type { ChamadoBanco } from '@/services/bd-api';
@@ -272,5 +272,65 @@ describe('BancoChamadosView — filtros por coluna no cabeçalho (thead)', () =>
     expect(screen.getByText('INC00001')).toBeTruthy();
     expect(screen.getByText('INC00002')).toBeTruthy();
     expect(screen.getByText('INC00003')).toBeTruthy();
+  });
+});
+
+describe('BancoChamadosView — linha clicável e modal de detalhes', () => {
+  const chamado = makeChamado(1, {
+    numeroChamadoVivo: 'INC00001',
+    inep: '11111111',
+    nomeEscola: 'ESCOLA ALFA',
+    uf: 'DF',
+    municipio: 'Brasília',
+    statusCodigo: 'NORMALIZADO',
+    dataVivo: '2026-12-15',
+    descricaoProblema: 'Fibra rompida',
+    observacao: 'Registro de teste',
+  });
+
+  it('abre o modal ao clicar na linha e fecha ao clique no botão de fechar', () => {
+    render(<BancoChamadosView chamados={[chamado]} erro={null} />);
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByText('INC00001'));
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Detalhes do chamado')).toBeTruthy();
+    expect(within(dialog).getByText('INC00001')).toBeTruthy();
+    expect(within(dialog).getByText('11111111')).toBeTruthy();
+    expect(within(dialog).getByText('ESCOLA ALFA')).toBeTruthy();
+    expect(within(dialog).getByText('Fibra rompida')).toBeTruthy();
+    expect(within(dialog).getByText('Registro de teste')).toBeTruthy();
+    expect(within(dialog).getByText('NORMALIZADO')).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fechar' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('BancoChamadosView — badge de status', () => {
+  it('exibe um badge colorido com cor distinta para cada status do chamado', () => {
+    const statuses = [
+      'AGENDADO',
+      'CONCLUIDO',
+      'IMPRODUTIVA CLIENTE',
+      'IMPRODUTIVA EQUIPAMENTO',
+      'NORMALIZADO',
+      'PENDENTE AGENDAMENTO',
+    ];
+    const chamados = statuses.map((statusCodigo, indice) => makeChamado(indice + 1, { statusCodigo }));
+    render(<BancoChamadosView chamados={chamados} erro={null} />);
+
+    const classes = statuses.map((codigo) => {
+      const badge = document.querySelector<HTMLElement>(`[data-status-chamado="${codigo}"]`);
+      expect(badge).toBeTruthy();
+      expect(badge?.textContent).toBe(codigo);
+      return badge?.className ?? '';
+    });
+
+    expect(new Set(classes).size).toBe(statuses.length);
+    for (const className of classes) {
+      expect(className).toMatch(/border-(sky|emerald|rose|orange|teal|amber)-/);
+    }
   });
 });
